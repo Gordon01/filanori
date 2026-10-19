@@ -445,7 +445,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "wft",
- "widestring",
+ "wfx",
 ]
 
 [[package]]
@@ -1961,6 +1961,14 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "wfx"
+version = "0.0.3"
+dependencies = [
+ "tracing",
+ "widestring",
 ]
 
 [[package]]

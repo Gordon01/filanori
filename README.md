@@ -7,6 +7,7 @@ A Rust workspace for accessing files from the [WiFi File Transfer Android app](h
 - [`wft`](src/wft/README.md): WiFi File Transfer protocol client.
 - [`fast-sync`](src/fast-sync/README.md): CLI for file sync.
 - [`fs_plugin`](src/fs-plugin/README.md): Total/Double Commander WFX plugin.
+- [`wfx`](src/wfx/README.md): Reusable WFX ABI adapters with a safe filesystem trait.
 
 ## Development
 

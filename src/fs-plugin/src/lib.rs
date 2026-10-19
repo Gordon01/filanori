@@ -1,4 +1,5 @@
+mod backend;
 mod filesystem;
 mod remote_path;
-mod root;
-mod wfx;
+
+wfx::export!(backend::Backend);

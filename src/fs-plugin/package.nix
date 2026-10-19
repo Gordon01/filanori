@@ -20,7 +20,7 @@
 
           installPhase = ''
             runHook preInstall
-            install -m 755 \
+            install -Dm755 \
               "target/${pkgs.stdenv.hostPlatform.rust.rustcTarget}/release/libfs_plugin.dylib" \
               "$out/TotalDroid.WFX"
             runHook postInstall

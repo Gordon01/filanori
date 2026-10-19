@@ -1,10 +1,7 @@
-//! Safe plugin core. [`crate::wfx`] decodes host calls into [`Command`]s and runs them here.
+//! Safe WFT plugin operations, called by the backend adapter.
 #![forbid(unsafe_code)]
 
-use crate::{
-    remote_path::{DevicePath, RemotePath},
-    root,
-};
+use crate::remote_path::{DevicePath, RemotePath, device_name};
 use std::{
     collections::HashMap,
     fmt,
@@ -17,56 +14,12 @@ use std::{
 use tokio::runtime::Runtime;
 use tracing::info;
 use wft::{Error as WftError, Wft};
-
-pub use crate::root::Entry;
+use wfx::Entry;
 
 /// Display name of the plugin root in the host.
 pub const ROOT_NAME: &str = "TotalDroid";
 /// Demo device advertised by the plugin root.
 const DEVICE_ADDRESS: &str = "192.168.1.9:1234";
-
-/// An operation requested by the host.
-#[derive(Debug)]
-#[expect(dead_code, reason = "Put..Rename are not exported until implemented")]
-pub enum Command {
-    Init,
-    List {
-        path: RemotePath,
-    },
-    Get {
-        remote: DevicePath,
-        local: PathBuf,
-        overwrite: bool,
-    },
-    Put {
-        local: PathBuf,
-        remote: DevicePath,
-        overwrite: bool,
-    },
-    Delete {
-        path: DevicePath,
-    },
-    MkDir {
-        path: DevicePath,
-    },
-    RemoveDir {
-        path: DevicePath,
-    },
-    Rename {
-        from: DevicePath,
-        to: DevicePath,
-        overwrite: bool,
-    },
-}
-
-/// The result of a completed host command.
-#[derive(Debug)]
-pub enum Reply {
-    /// The operation completed without returning data.
-    Done,
-    /// Entries returned by a directory listing.
-    Entries(Vec<Entry>),
-}
 
 /// A filesystem operation or plugin initialization failure.
 #[derive(Debug)]
@@ -81,8 +34,6 @@ pub enum Error {
     Write(io::Error),
     /// Plugin setup, synchronization, or device connection failed.
     Plugin(String),
-    /// The requested operation is not implemented.
-    NotSupported,
 }
 
 impl fmt::Display for Error {
@@ -93,7 +44,6 @@ impl fmt::Display for Error {
             Self::Read(error) => error.fmt(f),
             Self::Write(error) => error.fmt(f),
             Self::Plugin(error) => f.write_str(error),
-            Self::NotSupported => f.write_str("operation is not supported"),
         }
     }
 }
@@ -116,22 +66,11 @@ impl From<io::Error> for Error {
     }
 }
 
-/// Acquires the shared plugin, dispatches a host command, and logs failures.
-pub fn execute(command: Command) -> Result<Reply, Error> {
-    let result = Plugin::shared().and_then(|plugin| match command {
-        Command::Init => Ok(Reply::Done),
-        Command::List { path } => plugin.list(&path).map(Reply::Entries),
-        Command::Get {
-            remote,
-            local,
-            overwrite,
-        } => plugin.get(&remote, &local, overwrite).map(|()| Reply::Done),
-        Command::Put { .. }
-        | Command::Delete { .. }
-        | Command::MkDir { .. }
-        | Command::RemoveDir { .. }
-        | Command::Rename { .. } => Err(Error::NotSupported),
-    });
+/// Acquires the shared plugin, runs a typed operation, and logs failures.
+pub(crate) fn with_plugin<T>(
+    operation: impl FnOnce(&Plugin) -> Result<T, Error>,
+) -> Result<T, Error> {
+    let result = Plugin::shared().and_then(operation);
     if let Err(error) = &result {
         tracing::error!(%error, "command failed");
     }
@@ -139,7 +78,7 @@ pub fn execute(command: Command) -> Result<Reply, Error> {
 }
 
 /// Shared runtime and lazily connected clients, keyed by device address.
-struct Plugin {
+pub(crate) struct Plugin {
     /// Executes WFT requests from synchronous host callbacks.
     runtime: Runtime,
     /// Successful connections reused by subsequent device operations.
@@ -148,7 +87,7 @@ struct Plugin {
 
 impl Plugin {
     /// Lists the advertised device or a directory on a selected device.
-    fn list(&self, path: &RemotePath) -> Result<Vec<Entry>, Error> {
+    pub(crate) fn list(&self, path: &RemotePath) -> Result<Vec<Entry>, Error> {
         let _span = tracing::info_span!("find_first", path = %path).entered();
         match path {
             RemotePath::Root => {
@@ -158,7 +97,11 @@ impl Plugin {
                     ))
                 })?;
                 info!(%address, "listed WFT device at plugin root");
-                Ok(root::root_entries(&address))
+                Ok(vec![Entry {
+                    name: device_name(&address),
+                    is_directory: true,
+                    size: 0,
+                }])
             }
 
             RemotePath::Device(device) => self.list_device(device.address, &device.path),
@@ -166,7 +109,12 @@ impl Plugin {
     }
 
     /// Downloads a device file to a local path, replacing it only when requested.
-    fn get(&self, remote: &DevicePath, local: &Path, overwrite: bool) -> Result<(), Error> {
+    pub(crate) fn get(
+        &self,
+        remote: &DevicePath,
+        local: &Path,
+        overwrite: bool,
+    ) -> Result<(), Error> {
         let _span = tracing::info_span!(
             "get_file",
             address = %remote.address,

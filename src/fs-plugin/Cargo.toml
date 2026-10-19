@@ -10,7 +10,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 wft.workspace = true
+wfx.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["fmt"] }
-widestring.workspace = true

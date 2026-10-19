@@ -4,6 +4,11 @@ This is a minimal, read-only Double Commander WFX plugin backed by the
 [WiFi File Transfer (WFT) API](../wft/README.md). It connects to
 devices by IP address, lists their selected storage roots, and downloads files.
 
+The reusable [`wfx`](../wfx) crate handles the host ABI through a safe
+`FileSystem` trait. This crate implements that trait with WFT operations and
+uses `wfx::export!` to generate the C exports. All handwritten unsafe code
+lives in `wfx`.
+
 ## Demo configuration
 
 The device address is currently hardcoded in `src/filesystem.rs`:
@@ -16,9 +21,9 @@ Change this value and rebuild to use another device. Before connecting, make
 sure the WFT app is running on the Android device, its HTTP server is enabled,
 and the computer can reach the configured address and port.
 
-Every command acquires the shared plugin, lazily initializing logging and the
+Listing and download operations acquire the shared plugin, lazily initializing logging and the
 runtime without contacting any device. Explicit host initialization uses the
-same path; subsequent commands reuse the plugin.
+same path; subsequent operations reuse the plugin.
 Plugin initialization failures are cached until the plugin is reloaded.
 The plugin connects on the first device operation and caches successful
 connections by IP address and port. Each device uses its own storage root with
@@ -35,7 +40,7 @@ and a configuration UI are not implemented.
 
 ## Remote paths
 
-Remote names are parsed immediately after decoding at the WFX boundary.
+Remote names are decoded by `wfx`, then parsed by this plugin's safe backend adapter.
 This plugin uses the forward slashes supplied by Double Commander on Unix,
 rather than the backslashes described in the
 [WFX SDK](https://ghisler.github.io/WFX-SDK/fsfindfirst.htm).
@@ -58,8 +63,8 @@ a leading slash and a valid device address; the remaining path is not
 normalized or checked component by component. Case and Unicode names are preserved.
 
 Internally, listing accepts `RemotePath::Root` or `RemotePath::Device(DevicePath)`.
-Other commands accept only `DevicePath`, which contains an address and a
-storage-relative path. File-specific validation happens at the WFX boundary.
+Downloads accept only `DevicePath`, which contains an address and a
+storage-relative path. File-specific validation happens in the backend adapter.
 The relative path is passed directly to WFT without separator conversion.
 It never includes the device address or the plugin root name.
 

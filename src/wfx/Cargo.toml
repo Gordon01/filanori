@@ -1,0 +1,10 @@
+[package]
+name = "wfx"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Reusable read-only Total Commander / Double Commander WFX plugin support"
+
+[dependencies]
+tracing.workspace = true
+widestring.workspace = true
