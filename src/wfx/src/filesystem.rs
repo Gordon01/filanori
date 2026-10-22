@@ -2,6 +2,8 @@
 
 use std::{fmt, path::Path};
 
+use crate::abi::{FS_FILE_EXISTS, FS_FILE_NOTFOUND, FS_FILE_READERROR, FS_FILE_WRITEERROR};
+
 /// Safe synchronous backend; this crate permits listing/download before `init`.
 ///
 /// Implementations report their own errors and synchronize any shared state.
@@ -32,16 +34,36 @@ pub struct Entry {
     pub size: u64,
 }
 
+impl Entry {
+    /// A directory entry.
+    pub fn directory(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            is_directory: true,
+            size: 0,
+        }
+    }
+
+    /// A file entry of `size` bytes.
+    pub fn file(name: impl Into<String>, size: u64) -> Self {
+        Self {
+            name: name.into(),
+            is_directory: false,
+            size,
+        }
+    }
+}
+
 /// Download failures mapped to the existing WFX file-operation return codes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FileError {
-    /// Local destination exists (SDK status 1).
+    /// Local destination exists ([`FS_FILE_EXISTS`](crate::abi::FS_FILE_EXISTS)).
     Exists,
-    /// Remote file could not be found or opened (SDK status 2).
+    /// Remote file could not be found or opened ([`FS_FILE_NOTFOUND`](crate::abi::FS_FILE_NOTFOUND)).
     NotFound,
-    /// Remote read failed (SDK status 3).
+    /// Remote read failed ([`FS_FILE_READERROR`](crate::abi::FS_FILE_READERROR)).
     Read,
-    /// Local write failed (SDK status 4).
+    /// Local write failed ([`FS_FILE_WRITEERROR`](crate::abi::FS_FILE_WRITEERROR)).
     Write,
 }
 
@@ -49,10 +71,10 @@ impl FileError {
     #[doc(hidden)]
     pub fn code(self) -> i32 {
         match self {
-            Self::Exists => 1,
-            Self::NotFound => 2,
-            Self::Read => 3,
-            Self::Write => 4,
+            Self::Exists => FS_FILE_EXISTS,
+            Self::NotFound => FS_FILE_NOTFOUND,
+            Self::Read => FS_FILE_READERROR,
+            Self::Write => FS_FILE_WRITEERROR,
         }
     }
 }

@@ -1,0 +1,13 @@
+[package]
+name = "wfx-fixture"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "In-memory WFX plugin used to test the wfx ABI"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wfx.workspace = true

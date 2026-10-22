@@ -12,6 +12,7 @@
 
 # References
 
+- Google's Rust style guide: https://google.github.io/styleguide/rustguide.html
 - General Rust guidelines: https://rust-lang.github.io/api-guidelines/about.html
 - Designing error types in Rust: https://mmapped.blog/posts/12-rust-error-handling
 - treefmt: https://github.com/numtide/treefmt-nix

@@ -4,7 +4,7 @@ use crate::{
     abi::{FindData, INVALID_HANDLE_VALUE},
     filesystem::{Entry, FileSystem},
 };
-use std::ffi::{CStr, c_char, c_void};
+use std::ffi::{c_char, c_void};
 use widestring::U16CStr;
 
 type FindHandle = std::vec::IntoIter<Entry>;
@@ -12,18 +12,14 @@ type FindHandle = std::vec::IntoIter<Entry>;
 /// Writes the first entry and returns a handle owning the remaining entries.
 ///
 /// # Safety
-/// `data` must be writable for one `FindData<C>`. Close successful handles once.
+/// `data` must be writable for one `FindData`. Close successful handles once.
 #[doc(hidden)]
-pub unsafe fn first<C>(
-    entries: Vec<Entry>,
-    data: *mut FindData<C>,
-    encode: impl Fn(&Entry) -> FindData<C>,
-) -> *mut c_void {
+pub unsafe fn first(entries: Vec<Entry>, data: *mut FindData) -> *mut c_void {
     let mut entries = entries.into_iter();
     let Some(first) = entries.next() else {
         return INVALID_HANDLE_VALUE;
     };
-    unsafe { data.write(encode(&first)) };
+    unsafe { data.write(FindData::new(&first)) };
     Box::into_raw(Box::new(entries)).cast()
 }
 
@@ -32,13 +28,9 @@ pub unsafe fn first<C>(
 /// # Safety
 /// Unless null or `INVALID_HANDLE_VALUE`, `handle` must be an open handle from
 /// this crate, used exclusively for this call. Nonnull `data` must be writable
-/// for one `FindData<C>`.
+/// for one `FindData`.
 #[doc(hidden)]
-pub unsafe fn next<C>(
-    handle: *mut c_void,
-    data: *mut FindData<C>,
-    encode: impl Fn(&Entry) -> FindData<C>,
-) -> i32 {
+pub unsafe fn next(handle: *mut c_void, data: *mut FindData) -> i32 {
     if handle.is_null() || handle == INVALID_HANDLE_VALUE || data.is_null() {
         tracing::error!("invalid WFX listing handle or output buffer");
         return 0;
@@ -47,7 +39,7 @@ pub unsafe fn next<C>(
     let Some(entry) = entries.next() else {
         return 0;
     };
-    unsafe { data.write(encode(&entry)) };
+    unsafe { data.write(FindData::new(&entry)) };
     1
 }
 
@@ -82,20 +74,6 @@ pub unsafe fn get_def_root_name<B: FileSystem>(_backend: &B, root_name: *mut c_c
         root_name.copy_from_nonoverlapping(name.as_ptr().cast(), len);
         root_name.add(len).write(0);
     }
-}
-
-/// Decodes a nullable host byte string as lossy UTF-8.
-/// This is not Windows ANSI-codepage conversion.
-///
-/// # Safety
-/// A nonnull pointer must identify a readable NUL-terminated string.
-#[doc(hidden)]
-pub unsafe fn ansi(value: *const c_char) -> Option<String> {
-    (!value.is_null()).then(|| {
-        unsafe { CStr::from_ptr(value) }
-            .to_string_lossy()
-            .into_owned()
-    })
 }
 
 /// Decodes a nullable host UTF-16 string lossily.

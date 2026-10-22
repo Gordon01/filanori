@@ -8,6 +8,8 @@ A Rust workspace for accessing files from the [WiFi File Transfer Android app](h
 - [`fast-sync`](src/fast-sync/README.md): CLI for file sync.
 - [`fs_plugin`](src/fs-plugin/README.md): Total/Double Commander WFX plugin.
 - [`wfx`](src/wfx/README.md): Reusable WFX ABI adapters with a safe filesystem trait.
+- [`wfx-host`](src/wfx-host/README.md): Minimal Double Commander host for WFX ABI tests.
+- `wfx-fixture`: In-memory WFX plugin loaded by `wfx-host` tests.
 
 ## Development
 

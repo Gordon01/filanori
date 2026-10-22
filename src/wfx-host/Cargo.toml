@@ -1,0 +1,16 @@
+[package]
+name = "wfx-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Minimal Double Commander WFX host for testing plugin ABI"
+publish = false
+
+[dependencies]
+clap.workspace = true
+libloading.workspace = true
+widestring.workspace = true
+wfx.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
