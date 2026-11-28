@@ -6,6 +6,9 @@ retry) on Unix. Find-data buffers are guarded, so overruns fail loudly.
 See `cargo doc -p wfx-host --open` for the API.
 ANSI-only plugins are unsupported; there is no ANSI fallback.
 
+See the [Double Commander WFX specification](spec/double-commander-wfx.md)
+for source-based behavior and acceptance scenarios.
+
 ## Tests
 
 ```sh
