@@ -1,5 +1,4 @@
 //! Safe WFT plugin operations, called by the backend adapter.
-#![forbid(unsafe_code)]
 
 use crate::remote_path::{DevicePath, RemotePath, device_name};
 use std::{

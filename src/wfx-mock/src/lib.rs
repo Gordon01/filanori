@@ -44,6 +44,9 @@
 //! resets queues/trace, preserving callbacks and live enumerations. Control
 //! transfers honor overwrite/move, reject resume, and report errors explicitly.
 
+#![cfg_attr(not(test), forbid(unsafe_code))]
+#![cfg_attr(test, deny(unsafe_code))]
+
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
@@ -53,6 +56,7 @@ use wfx::{CryptCallback, HostCallbacks};
 mod backend;
 mod control;
 #[cfg(test)]
+#[allow(unsafe_code)]
 mod tests;
 
 wfx::export!(backend::Backend, full);

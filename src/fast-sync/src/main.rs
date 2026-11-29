@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 mod sync;
 
 use std::net::{IpAddr, SocketAddr};

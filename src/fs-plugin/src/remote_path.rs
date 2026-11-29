@@ -1,5 +1,4 @@
 //! WFX paths with numeric device addresses and storage-relative device paths.
-#![forbid(unsafe_code)]
 
 use std::{
     fmt,

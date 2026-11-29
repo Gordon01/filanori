@@ -1,5 +1,4 @@
 //! Safe adapter from generic WFX callbacks to typed WFT operations.
-#![forbid(unsafe_code)]
 
 use crate::{
     filesystem::{self, Error, with_plugin},

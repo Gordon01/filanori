@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 mod backend;
 mod filesystem;
 mod remote_path;
