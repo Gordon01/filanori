@@ -18,6 +18,7 @@ tracing-subscriber = "0.3"
 wft = { path = "src/wft" }
 wfx = { path = "src/wfx" }
 readable = "0.16"
+mdns-sd = "0.13.11"
 reqwest = { version = "0.13", default-features = false, features = [
   "charset",
   "http2",

@@ -16,6 +16,9 @@ use reqwest::{StatusCode, Url};
 use serde::{Deserialize, de::DeserializeOwned};
 use tracing::{debug, info, trace};
 
+mod discovery;
+pub use discovery::{DiscoveredServer, discover};
+
 /// Client for the WiFi File Transfer Android app HTTP API.
 #[derive(Clone, Debug)]
 pub struct Wft {
@@ -33,13 +36,7 @@ impl Wft {
         let response = client.get(url.clone()).send().await?;
         let status = response.status();
         let body = response.bytes().await?;
-        if !status.is_success() {
-            return Err(http_status_error(&url, status, &body));
-        }
-        let body = String::from_utf8_lossy(&body);
-        if body.trim() != "pong" {
-            return Err(Error::UnexpectedPingResponse(body.into_owned()));
-        }
+        validate_ping(&url, status, &body)?;
 
         let storages = Self::get_json(
             &client,
@@ -192,6 +189,33 @@ fn http_status_error(url: &Url, status: StatusCode, body: &[u8]) -> Error {
     }
 }
 
+fn validate_ping(url: &Url, status: StatusCode, body: &[u8]) -> Result<()> {
+    if !status.is_success() {
+        return Err(http_status_error(url, status, body));
+    }
+    let body = String::from_utf8_lossy(body);
+    if body.trim() != "pong" {
+        return Err(Error::UnexpectedPingResponse(body.into_owned()));
+    }
+    Ok(())
+}
+
+/// Pings a WFT server, reading at most 64 response bytes within `timeout`.
+async fn ping_with_timeout(address: SocketAddr, timeout: Duration) -> Result<()> {
+    let client = reqwest::Client::builder().timeout(timeout).build()?;
+    let url = server_url(address, &["api", "ping"])?;
+    let mut response = client.get(url.clone()).send().await?;
+    let status = response.status();
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if body.len() + chunk.len() > 64 {
+            return Err(Error::OversizedPingResponse);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    validate_ping(&url, status, &body)
+}
+
 /// Platform identifier returned by `/api/get-platform-info`.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 pub struct PlatformInfo {
@@ -255,6 +279,12 @@ pub enum Error {
     /// The HTTP client could not be built or a request failed.
     #[error("network failure: {0}")]
     NetworkFailure(#[from] reqwest::Error),
+    /// The WFT ping response exceeded the discovery size limit.
+    #[error("ping response exceeded 64 bytes")]
+    OversizedPingResponse,
+    /// Local mDNS discovery failed.
+    #[error("WFT discovery failed: {0}")]
+    Discovery(String),
     /// A JSON response could not be decoded.
     #[error("unexpected data format: {0}")]
     UnexpectedFormat(#[from] serde_json::Error),
@@ -267,4 +297,23 @@ pub enum Error {
     /// The requested storage root was not reported by WFT.
     #[error("storage root {0:?} was not reported by WFT")]
     StorageNotFound(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ping_validation_checks_status_and_body() {
+        let url = Url::parse("http://127.0.0.1:1234/api/ping").unwrap();
+        assert!(validate_ping(&url, StatusCode::OK, b" \npong\r\n").is_ok());
+        assert!(matches!(
+            validate_ping(&url, StatusCode::BAD_GATEWAY, b"pong"),
+            Err(Error::HttpStatus { status: 502, .. })
+        ));
+        assert!(matches!(
+            validate_ping(&url, StatusCode::OK, b"not pong"),
+            Err(Error::UnexpectedPingResponse(body)) if body == "not pong"
+        ));
+    }
 }

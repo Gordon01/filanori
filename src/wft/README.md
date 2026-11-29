@@ -26,6 +26,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 `Wft::select_storage` to choose another root. Directory paths are relative to the selected root;
 `download_file` accepts a returned file's server path and returns bytes for the caller to save.
 
+`wft::discover` browses local `_http._tcp` mDNS services for WFT app instances
+and returns those that answer `/api/ping`, with their advertised names and
+socket addresses.
+
 ## TODO
 
 See the [API documentation](https://docs.rs/wft/latest/wft/) for method details and errors,
