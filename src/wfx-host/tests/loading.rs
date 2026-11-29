@@ -1,5 +1,8 @@
 //! Unicode export resolution, capabilities, and CLI loading using minimal shared libraries.
 
+mod common;
+
+use std::env;
 use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -100,6 +103,62 @@ fn capabilities_follow_optional_exports() {
     let source = open(&build("get", &["wide", "get"])).unwrap();
     let caps = source.capabilities();
     assert!(caps.copy_out && !caps.copy_in && !caps.copy && !caps.move_);
+}
+
+#[test]
+fn finalize_export_delegates_to_plugin() {
+    const CHILD: &str = "WFX_HOST_TEST_FINALIZE_CHILD";
+    const PLUGIN: &str = "WFX_HOST_TEST_FINALIZE_PLUGIN";
+    if env::var_os(CHILD).is_some() {
+        let path = env::var_os(PLUGIN).expect("plugin path is supplied by the parent");
+        // SAFETY: the library is the workspace plugin with the expected WFX ABI.
+        let library = unsafe { libloading::Library::new(path) }.expect("plugin loads");
+        // SAFETY: these are the plugin's WFX and Double Commander export signatures.
+        let (initialize, finalize) = unsafe {
+            let initialize = *library
+                .get::<wfx::abi::FsInitW>(b"FsInitW")
+                .expect("initialization export");
+            let finalize = *library
+                .get::<extern "C" fn()>(b"ExtensionFinalize")
+                .expect("finalization export");
+            assert!(
+                library
+                    .get::<wfx::abi::FsStatusInfoW>(b"FsStatusInfoW")
+                    .is_ok()
+            );
+            (initialize, finalize)
+        };
+        // Keep the plugin loaded like wfx-host; logging may outlive finalization.
+        std::mem::forget(library);
+        // SAFETY: the callback pointers are optional.
+        assert_eq!(unsafe { initialize(0, None, None, None) }, 0);
+        finalize();
+        // SAFETY: the callback pointers are optional.
+        assert_eq!(unsafe { initialize(0, None, None, None) }, 1);
+        println!("finalization hook verified");
+        return;
+    }
+
+    let home = common::temp_dir(&format!("finalize-home-{}", std::process::id()));
+    let output = Command::new(env::current_exe().expect("test executable path"))
+        .args([
+            "--exact",
+            "finalize_export_delegates_to_plugin",
+            "--nocapture",
+        ])
+        .env("HOME", &home)
+        .env(CHILD, "1")
+        .env(PLUGIN, common::path("fs_plugin"))
+        .output()
+        .expect("finalizer test process runs");
+    fs::remove_dir_all(&home).expect("remove finalizer test home");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(stdout.contains("finalization hook verified"), "{stdout}");
 }
 
 #[test]

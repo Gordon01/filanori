@@ -60,19 +60,36 @@ impl FromStr for DevicePath {
         let invalid = || InvalidPath(value.to_owned());
         let path = value.strip_prefix('/').ok_or_else(invalid)?;
         let (device, path) = path.split_once('/').unwrap_or((path, ""));
-        let address = device
-            .parse::<SocketAddr>()
-            .or_else(|_| {
+        let address = device_address(device)
+            .or_else(|| {
                 device
-                    .parse::<IpAddr>()
-                    .map(|ip| SocketAddr::new(ip, DEFAULT_PORT))
+                    .parse::<SocketAddr>()
+                    .or_else(|_| {
+                        device
+                            .parse::<IpAddr>()
+                            .map(|ip| SocketAddr::new(ip, DEFAULT_PORT))
+                    })
+                    .ok()
             })
-            .map_err(|_| invalid())?;
+            .ok_or_else(invalid)?;
         Ok(Self {
             address,
             path: path.to_owned(),
         })
     }
+}
+
+fn device_address(device: &str) -> Option<SocketAddr> {
+    let (_, address) = device.rsplit_once(" (")?;
+    let address = address.strip_suffix(')')?;
+    address
+        .parse::<SocketAddr>()
+        .or_else(|_| {
+            address
+                .parse::<IpAddr>()
+                .map(|ip| SocketAddr::new(ip, DEFAULT_PORT))
+        })
+        .ok()
 }
 
 impl DevicePath {
@@ -95,6 +112,11 @@ pub fn device_name(address: &SocketAddr) -> String {
     }
 }
 
+/// Formats a discovered device name with its address.
+pub fn discovered_device_name(name: &str, address: &SocketAddr) -> String {
+    format!("{name} ({})", device_name(address))
+}
+
 /// Formats a WFX name while preserving its device-relative path.
 impl fmt::Display for RemotePath {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -108,5 +130,31 @@ impl fmt::Display for RemotePath {
                 Ok(())
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn friendly_names_parse_to_their_numeric_addresses() {
+        let device: DevicePath = "/filetransfer56 (192.168.1.2)/DCIM/".parse().unwrap();
+        assert_eq!(device.address, "192.168.1.2:1234".parse().unwrap());
+        assert_eq!(device.path, "DCIM/");
+        assert_eq!(
+            discovered_device_name("filetransfer56", &device.address),
+            "filetransfer56 (192.168.1.2)"
+        );
+
+        let custom_port: DevicePath = "/phone (192.168.1.2:8080)/DCIM".parse().unwrap();
+        assert_eq!(custom_port.address, "192.168.1.2:8080".parse().unwrap());
+    }
+
+    #[test]
+    fn direct_numeric_names_remain_supported() {
+        let device: DevicePath = "/192.168.1.2/DCIM".parse().unwrap();
+        assert_eq!(device.address, "192.168.1.2:1234".parse().unwrap());
+        assert_eq!(device.path, "DCIM");
     }
 }

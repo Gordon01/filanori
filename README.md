@@ -29,8 +29,9 @@ nix run .#wfx-host -- ./result/TotalDroid.WFX info
 nix run .#wfx-host -- --help
 ```
 
-Only load trusted plugins. The demo plugin's device address is currently hardcoded;
-see its [configuration and installation instructions](src/fs-plugin/README.md).
+Only load trusted plugins. The plugin discovers WFT devices on the local network
+when its root is listed; direct numeric IP paths remain available. See its
+[discovery and installation instructions](src/fs-plugin/README.md).
 The [host README](src/wfx-host/README.md) covers CLI usage and compatibility
 limits, and links to the Double Commander behavior specification and tests.
 

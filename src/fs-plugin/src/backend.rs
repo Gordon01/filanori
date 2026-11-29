@@ -33,6 +33,16 @@ impl FileSystem for Backend {
         })?;
         with_plugin(|plugin| plugin.get(&remote, local, overwrite))
     }
+
+    fn status(&self, path: &str, start_end: i32, operation: i32) {
+        if operation == wfx::abi::FS_STATUS_OP_LIST {
+            // `with_plugin` logs failures; status notifications cannot report them.
+            _ = with_plugin(|plugin| {
+                plugin.root_listing_status(path, start_end);
+                Ok(())
+            });
+        }
+    }
 }
 
 impl From<Error> for FileError {

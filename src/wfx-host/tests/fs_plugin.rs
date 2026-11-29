@@ -29,11 +29,17 @@ fn root_name() {
 }
 
 #[test]
-fn root_lists_demo_device() {
-    let files = open().list("/").unwrap();
-    let names: Vec<&str> = files.iter().map(|f| f.name.as_str()).collect();
-    assert_eq!(names, ["..", "192.168.1.9"]);
-    assert!(files[1].is_directory());
+fn root_lists_discovered_devices_without_a_hardcoded_entry() {
+    let source = open();
+    let files = source.list("/").unwrap();
+    assert_eq!(files.first().map(|file| file.name.as_str()), Some(".."));
+    assert!(files.iter().skip(1).all(File::is_directory));
+    let capabilities = source.capabilities();
+    assert!(!capabilities.copy_in);
+    assert!(!capabilities.copy);
+    assert!(!capabilities.move_);
+    assert!(!capabilities.delete);
+    assert!(!capabilities.create_directory);
 }
 
 #[test]

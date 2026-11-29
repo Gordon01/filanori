@@ -1,4 +1,4 @@
-# TotalDroid WFX demo
+# TotalDroid WFX plugin
 
 This is a minimal, read-only Double Commander WFX plugin backed by the
 [WiFi File Transfer (WFT) API](../wft/README.md). It connects to
@@ -6,20 +6,8 @@ devices by IP address, lists their selected storage roots, and downloads files.
 
 The reusable [`wfx`](../wfx) crate handles the host ABI through a safe
 `FileSystem` trait. This crate implements that trait with WFT operations and
-uses `wfx::export!` to generate the C exports. All handwritten unsafe code
-lives in `wfx`.
-
-## Demo configuration
-
-The device address is currently hardcoded in `src/filesystem.rs`:
-
-```rust
-const DEVICE_ADDRESS: &str = "192.168.1.9:1234";
-```
-
-Change this value and rebuild to use another device. Before connecting, make
-sure the WFT app is running on the Android device, its HTTP server is enabled,
-and the computer can reach the configured address and port.
+uses `wfx::export!` to generate the C exports, including its finalization hook.
+The plugin forbids handwritten unsafe code.
 
 Listing and download operations acquire the shared plugin, lazily initializing logging and the
 runtime without contacting any device. Explicit host initialization uses the
@@ -31,12 +19,16 @@ the greatest reported capacity. Failed device connections are reported and can b
 retried.
 
 The plugin root is displayed as `TotalDroid` in Double Commander and contains
-one device entry named by the configured address. Port 1234 is omitted from the
-entry name, such as `192.168.1.9`; other ports are included. Open that entry to
-browse the device storage, or open a path to another device directly. The
-configured device does not need to be online to access another device.
-Copying files from devices is supported; uploads, deletion, device discovery,
-and a configuration UI are not implemented.
+devices discovered by browsing local mDNS `_http._tcp` services and verifying
+their `/api/ping` response. A root listing returns the last successful snapshot
+immediately and starts a two-second background scan; refresh the root to show
+new results. Discovery errors preserve the previous snapshot. Discovery starts
+only during an actual root-list operation, not when navigating directly to an
+IP-address path. Direct numeric IP paths continue to connect without discovery.
+Entries display the app name and address, for example
+`filetransfer56 (192.168.1.2)`. Port 1234 is omitted; nondefault ports are
+included. Copying files from devices is supported; uploads, deletion, and a
+configuration UI are not implemented.
 
 ## Remote paths
 
@@ -49,18 +41,21 @@ rather than the backslashes described in the
 Examples (remote names, not local filesystem paths):
 
 ```text
-/                              Plugin root
-/192.168.1.9                   Device root, using port 1234
-/192.168.1.9/DCIM/Camera/       Directory (trailing slash preserved)
-/192.168.1.9:8080/DCIM/a.jpg    File on a nondefault port
-/::1/DCIM                      IPv6 device using port 1234
-/[::1]:8080/DCIM/a.jpg          IPv6 device with an explicit port
+/                                    Plugin root
+/192.168.1.9                         Device root, using port 1234
+/filetransfer56 (192.168.1.2)        Discovered device root
+/filetransfer56 (192.168.1.2)/DCIM/  Discovered device directory
+/192.168.1.9/DCIM/Camera/            Directory (trailing slash preserved)
+/192.168.1.9:8080/DCIM/a.jpg         File on a nondefault port
+/::1/DCIM                            IPv6 device using port 1234
+/[::1]:8080/DCIM/a.jpg               IPv6 device with an explicit port
 ```
 
-Only numeric IP addresses are accepted, not hostnames. Downloads require a
-nonempty file path beneath a device, with no trailing slash. Parsing requires
-a leading slash and a valid device address; the remaining path is not
-normalized or checked component by component. Case and Unicode names are preserved.
+Device paths accept numeric IP addresses or discovered app names followed by
+their numeric IP address in parentheses; hostnames are not used to connect.
+Downloads require a nonempty file path beneath a device, with no trailing
+slash. Parsing requires a leading slash and a valid device address; the
+remaining path is not normalized or checked component by component. Case and Unicode names are preserved.
 
 Internally, listing accepts `RemotePath::Root` or `RemotePath::Device(DevicePath)`.
 Downloads accept only `DevicePath`, which contains an address and a

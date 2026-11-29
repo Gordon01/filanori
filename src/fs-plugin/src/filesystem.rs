@@ -1,6 +1,6 @@
 //! Safe WFT plugin operations, called by the backend adapter.
 
-use crate::remote_path::{DevicePath, RemotePath, device_name};
+use crate::remote_path::{DevicePath, RemotePath};
 use std::{
     collections::HashMap,
     fmt,
@@ -9,17 +9,16 @@ use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
+    thread::{self, JoinHandle},
+    time::Duration,
 };
 use tokio::runtime::Runtime;
-use tracing::info;
-use wft::{Error as WftError, Wft};
+use tracing::{error, info};
+use wft::{DiscoveredServer, Error as WftError, Wft};
 use wfx::Entry;
 
 /// Display name of the plugin root in the host.
 pub const ROOT_NAME: &str = "TotalDroid";
-/// Demo device advertised by the plugin root.
-const DEVICE_ADDRESS: &str = "192.168.1.9:1234";
-
 /// A filesystem operation or plugin initialization failure.
 #[derive(Debug)]
 pub enum Error {
@@ -72,11 +71,70 @@ impl From<io::Error> for Error {
 pub(crate) fn with_plugin<T>(
     operation: impl FnOnce(&Plugin) -> Result<T, Error>,
 ) -> Result<T, Error> {
-    let result = Plugin::shared().and_then(operation);
+    let plugin = (|| {
+        let mut slot = plugin_slot()
+            .lock()
+            .map_err(|_| Error::Plugin("plugin state lock is poisoned".into()))?;
+        if matches!(*slot, PluginSlot::Uninitialized) {
+            *slot = PluginSlot::Ready(
+                Plugin::new()
+                    .map(Arc::new)
+                    .map_err(|error| error.to_string()),
+            );
+        }
+        match &*slot {
+            PluginSlot::Ready(Ok(plugin)) => Ok(Arc::clone(plugin)),
+            PluginSlot::Ready(Err(error)) => Err(Error::Plugin(error.clone())),
+            PluginSlot::Finalized => Err(Error::Plugin("plugin has been finalized".into())),
+            PluginSlot::Uninitialized => unreachable!(),
+        }
+    })();
+    let result = plugin.and_then(|plugin| operation(&plugin));
     if let Err(error) = &result {
         tracing::error!(%error, "command failed");
     }
     result
+}
+
+enum PluginSlot {
+    Uninitialized,
+    Ready(Result<Arc<Plugin>, String>),
+    Finalized,
+}
+
+fn plugin_slot() -> &'static Mutex<PluginSlot> {
+    static PLUGIN: OnceLock<Mutex<PluginSlot>> = OnceLock::new();
+    PLUGIN.get_or_init(|| Mutex::new(PluginSlot::Uninitialized))
+}
+
+/// Stops the discovery worker and releases runtime resources before unloading the plugin.
+pub(crate) fn finalize() {
+    let mut slot = match plugin_slot().lock() {
+        Ok(slot) => slot,
+        Err(error) => {
+            eprintln!("android-wfx: plugin state lock is poisoned: {error}");
+            error.into_inner()
+        }
+    };
+    let plugin = match std::mem::replace(&mut *slot, PluginSlot::Finalized) {
+        PluginSlot::Ready(Ok(plugin)) => Some(plugin),
+        _ => None,
+    };
+    drop(slot);
+    if let Some(mut plugin) = plugin {
+        loop {
+            match Arc::try_unwrap(plugin) {
+                Ok(plugin) => {
+                    plugin.stop_discovery();
+                    break;
+                }
+                Err(shared) => {
+                    plugin = shared;
+                    thread::yield_now();
+                }
+            }
+        }
+    }
 }
 
 /// Shared runtime and lazily connected clients, keyed by device address.
@@ -85,6 +143,16 @@ pub(crate) struct Plugin {
     runtime: Runtime,
     /// Successful connections reused by subsequent device operations.
     clients: Mutex<HashMap<SocketAddr, Arc<Wft>>>,
+    /// Discovery snapshot, root-listing scope, and background worker.
+    discovery: Arc<Mutex<DiscoveryState>>,
+}
+
+#[derive(Default)]
+struct DiscoveryState {
+    root_listing_depth: usize,
+    running: bool,
+    snapshot: Vec<DiscoveredServer>,
+    worker: Option<JoinHandle<()>>,
 }
 
 impl Plugin {
@@ -92,22 +160,29 @@ impl Plugin {
     pub(crate) fn list(&self, path: &RemotePath) -> Result<Vec<Entry>, Error> {
         let _span = tracing::info_span!("find_first", path = %path).entered();
         match path {
-            RemotePath::Root => {
-                let address = DEVICE_ADDRESS.parse().map_err(|error| {
-                    Error::Plugin(format!(
-                        "invalid WFT device address {DEVICE_ADDRESS:?}: {error}"
-                    ))
-                })?;
-                info!(%address, "listed WFT device at plugin root");
-                Ok(vec![Entry {
-                    name: device_name(&address),
-                    is_directory: true,
-                    size: 0,
-                    metadata: wfx::Metadata::default(),
-                }])
-            }
+            RemotePath::Root => Ok(self.root_entries()),
 
             RemotePath::Device(device) => self.list_device(device.address, &device.path),
+        }
+    }
+
+    /// Records root-list status scopes; direct path existence probes are ignored.
+    pub(crate) fn root_listing_status(&self, path: &str, start_end: i32) {
+        if path != "/" {
+            return;
+        }
+        let Ok(mut state) = self.discovery.lock() else {
+            error!("discovery state lock is poisoned");
+            return;
+        };
+        match start_end {
+            wfx::abi::FS_STATUS_START => {
+                state.root_listing_depth = state.root_listing_depth.saturating_add(1);
+            }
+            wfx::abi::FS_STATUS_END => {
+                state.root_listing_depth = state.root_listing_depth.saturating_sub(1);
+            }
+            _ => {}
         }
     }
 
@@ -155,15 +230,6 @@ impl Plugin {
         Ok(())
     }
 
-    /// Initializes the shared plugin once, caching either the instance or its failure.
-    fn shared() -> Result<&'static Self, Error> {
-        static PLUGIN: OnceLock<Result<Plugin, String>> = OnceLock::new();
-        PLUGIN
-            .get_or_init(|| Self::new().map_err(|error| error.to_string()))
-            .as_ref()
-            .map_err(|error| Error::Plugin(error.clone()))
-    }
-
     /// Initializes logging and creates the runtime without contacting any device.
     fn new() -> Result<Self, Error> {
         if let Err(error) = Self::initialize_logging() {
@@ -176,7 +242,130 @@ impl Plugin {
         Ok(Self {
             runtime,
             clients: Mutex::new(HashMap::new()),
+            discovery: Arc::new(Mutex::new(DiscoveryState::default())),
         })
+    }
+
+    fn root_entries(&self) -> Vec<Entry> {
+        let mut old_worker = None;
+        let should_start = match self.discovery.lock() {
+            Ok(mut state) => {
+                if state.root_listing_depth > 0 && !state.running {
+                    state.running = true;
+                    old_worker = state.worker.take();
+                    true
+                } else {
+                    false
+                }
+            }
+            Err(error) => {
+                error!(%error, "discovery state lock is poisoned");
+                false
+            }
+        };
+        if should_start {
+            if let Some(worker) = old_worker
+                && let Err(error) = worker.join()
+            {
+                error!(?error, "previous discovery worker panicked");
+            }
+            self.start_discovery();
+        }
+
+        let mut servers = match self.discovery.lock() {
+            Ok(state) => state
+                .snapshot
+                .iter()
+                .map(|server| (server.address, Some(server.name.clone())))
+                .collect::<std::collections::BTreeMap<_, _>>(),
+            Err(error) => {
+                error!(%error, "discovery state lock is poisoned");
+                std::collections::BTreeMap::new()
+            }
+        };
+        match self.clients.lock() {
+            Ok(clients) => {
+                for address in clients.keys() {
+                    servers.entry(*address).or_insert(None);
+                }
+            }
+            Err(error) => error!(%error, "device client cache lock is poisoned"),
+        }
+        servers
+            .into_iter()
+            .map(|(address, name)| Entry {
+                name: name.map_or_else(
+                    || crate::remote_path::device_name(&address),
+                    |name| crate::remote_path::discovered_device_name(&name, &address),
+                ),
+                is_directory: true,
+                size: 0,
+                metadata: wfx::Metadata::default(),
+            })
+            .collect()
+    }
+
+    fn start_discovery(&self) {
+        let state = Arc::clone(&self.discovery);
+        let runtime = self.runtime.handle().clone();
+        let worker = thread::Builder::new()
+            .name("wft-discovery".into())
+            .spawn(move || {
+                let result = runtime.block_on(wft::discover(Duration::from_secs(2)));
+                match state.lock() {
+                    Ok(mut state) => {
+                        match result {
+                            Ok(servers) => {
+                                info!(count = servers.len(), "WFT discovery completed");
+                                state.snapshot = servers;
+                            }
+                            Err(error) => {
+                                error!(%error, "WFT discovery failed; preserving previous results");
+                            }
+                        }
+                        state.running = false;
+                    }
+                    Err(error) => error!(%error, "discovery state lock is poisoned"),
+                }
+            });
+        match worker {
+            Ok(worker) => match self.discovery.lock() {
+                Ok(mut state) => state.worker = Some(worker),
+                Err(error) => {
+                    error!(%error, "discovery state lock is poisoned");
+                    error.into_inner().worker = Some(worker);
+                }
+            },
+            Err(error) => {
+                error!(%error, "failed to start WFT discovery worker");
+                let mut state = match self.discovery.lock() {
+                    Ok(state) => state,
+                    Err(error) => {
+                        error!(%error, "discovery state lock is poisoned");
+                        error.into_inner()
+                    }
+                };
+                state.running = false;
+            }
+        }
+    }
+
+    fn stop_discovery(&self) {
+        let mut state = match self.discovery.lock() {
+            Ok(state) => state,
+            Err(error) => {
+                error!(%error, "discovery state lock is poisoned");
+                error.into_inner()
+            }
+        };
+        state.root_listing_depth = 0;
+        let worker = state.worker.take();
+        drop(state);
+        if let Some(worker) = worker
+            && let Err(error) = worker.join()
+        {
+            error!(?error, "WFT discovery worker panicked");
+        }
     }
 
     /// Configures file logging once, caching success or the initialization error.
