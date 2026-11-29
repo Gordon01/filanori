@@ -23,10 +23,5 @@ tokio-util = { workspace = true, features = ["io"] }
 tracing.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = [
-  "io-util",
-  "macros",
-  "net",
-  "rt-multi-thread",
-  "sync",
-] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+wft-mock.workspace = true

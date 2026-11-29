@@ -17,6 +17,7 @@ tokio-util = "0.7"
 tracing = "0.1"
 tracing-subscriber = "0.3"
 wft = { path = "src/wft" }
+wft-mock = { path = "src/wft-mock" }
 wfx = { path = "src/wfx" }
 bytes = "1"
 readable = "0.16"

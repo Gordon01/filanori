@@ -1,0 +1,347 @@
+//! Drives the client against the `wft-mock` simulator and, when asked, a phone.
+//!
+//! `WFT_ADDR=192.168.1.8:1234 cargo test -p wft --test workflow -- --ignored`
+//!
+//! On a phone the workflow only touches [`SCRATCH`] and trash items named with [`PREFIX`],
+//! refuses to start when either exists, and permanently deletes them afterwards.
+
+use std::{io::Cursor, net::SocketAddr, ops::ControlFlow};
+
+use wft::{EntryKind, Error, Overwrite, Wft};
+use wft_mock::Server;
+
+const PREFIX: &str = "wftr-";
+const SCRATCH: &str = "Download/wftr-workflow";
+const TRASH: &str = ".FileTransfer/.Trash";
+
+fn absolute(wft: &Wft, path: &str) -> String {
+    format!("{}/{path}", wft.storages().selected_root().root_path)
+}
+
+async fn download(wft: &Wft, path: &str, offset: u64) -> wft::Result<Vec<u8>> {
+    let mut download = wft.download(absolute(wft, path), offset).await?;
+    let mut content = Vec::new();
+    while let Some(chunk) = download.chunk().await? {
+        content.extend_from_slice(&chunk);
+    }
+    Ok(content)
+}
+
+async fn upload(
+    wft: &Wft,
+    directory: &str,
+    name: &str,
+    content: &[u8],
+    overwrite: Overwrite,
+) -> wft::Result<()> {
+    wft.upload(
+        directory,
+        name,
+        Cursor::new(content.to_vec()),
+        content.len() as u64,
+        overwrite,
+        |_| ControlFlow::Continue(()),
+    )
+    .await
+}
+
+async fn own_trash(wft: &Wft) -> wft::Result<Vec<String>> {
+    let trash = wft.directory(TRASH).await?;
+    let mut names: Vec<String> = (trash.directories.iter().map(|entry| &entry.name))
+        .chain(trash.files.iter().map(|entry| &entry.name))
+        .filter(|name| name.starts_with(PREFIX))
+        .cloned()
+        .collect();
+    names.sort();
+    Ok(names)
+}
+
+/// Every public operation in one pass, checked only through the client.
+async fn workflow(wft: &Wft) -> wft::Result<()> {
+    assert!(!wft.app_info().await?.version.is_empty());
+    assert!(wft.trash_paths().await?.root.ends_with(TRASH));
+    wft.storage_flags().await?;
+
+    wft.mkdir(SCRATCH).await?;
+    assert!(matches!(
+        wft.mkdir(SCRATCH).await,
+        Err(Error::AlreadyExists(_))
+    ));
+    assert!(matches!(
+        wft.mkdir(format!("{SCRATCH}/none/child")).await,
+        Err(Error::NotFound(_))
+    ));
+    assert!(matches!(
+        upload(wft, &format!("{SCRATCH}/none"), "a", b"a", Overwrite::Fail).await,
+        Err(Error::NotFound(_))
+    ));
+
+    let name = "wftr-файл ✓ #1.txt";
+    let path = format!("{SCRATCH}/{name}");
+    let content: Vec<u8> = (0..300_000u32).flat_map(u32::to_le_bytes).collect();
+    upload(wft, SCRATCH, name, &content, Overwrite::Fail).await?;
+    assert_eq!(download(wft, &path, 0).await?, content);
+    assert_eq!(download(wft, &path, 1000).await?, content[1000..]);
+    let stat = wft.stat(&path).await?.expect("uploaded");
+    assert_eq!(
+        (stat.kind, stat.entry.size),
+        (EntryKind::File, content.len() as u64)
+    );
+    assert!(matches!(
+        upload(wft, SCRATCH, name, b"x", Overwrite::Fail).await,
+        Err(Error::AlreadyExists(_))
+    ));
+    upload(wft, SCRATCH, name, b"replaced", Overwrite::Replace).await?;
+    assert_eq!(download(wft, &path, 0).await?, b"replaced");
+    assert_eq!(own_trash(wft).await?, [name]);
+
+    let cancelled = wft
+        .upload(
+            SCRATCH,
+            "wftr-cancelled.bin",
+            Cursor::new(vec![0; 4 << 20]),
+            4 << 20,
+            Overwrite::Fail,
+            |sent| {
+                if sent > 1 << 20 {
+                    ControlFlow::Break(())
+                } else {
+                    ControlFlow::Continue(())
+                }
+            },
+        )
+        .await;
+    assert!(matches!(cancelled, Err(Error::Cancelled)), "{cancelled:?}");
+    // The server keeps the partial file, and the client trashes it.
+    assert!(
+        wft.stat(format!("{SCRATCH}/wftr-cancelled.bin"))
+            .await?
+            .is_none()
+    );
+    assert!(
+        own_trash(wft)
+            .await?
+            .contains(&"wftr-cancelled.bin".to_owned())
+    );
+
+    let (a, b) = (format!("{SCRATCH}/a"), format!("{SCRATCH}/b"));
+    wft.mkdir(&a).await?;
+    wft.mkdir(&b).await?;
+    wft.mkdir(format!("{a}/sub")).await?;
+    upload(wft, &a, "wftr-one.txt", b"one", Overwrite::Fail).await?;
+    upload(wft, &a, "wftr-noext", b"none", Overwrite::Fail).await?;
+    upload(
+        wft,
+        &format!("{a}/sub"),
+        "deep.txt",
+        b"deep",
+        Overwrite::Fail,
+    )
+    .await?;
+
+    wft.copy_file(format!("{a}/wftr-one.txt"), &b, Overwrite::Fail)
+        .await?;
+    assert!(matches!(
+        wft.copy_file(format!("{a}/wftr-one.txt"), &b, Overwrite::Fail)
+            .await,
+        Err(Error::AlreadyExists(_))
+    ));
+    assert!(matches!(
+        wft.copy_file(format!("{a}/sub"), &b, Overwrite::Fail).await,
+        Err(Error::IsDirectory(_))
+    ));
+    wft.copy_file(format!("{a}/wftr-one.txt"), &b, Overwrite::Replace)
+        .await?;
+    wft.move_file(format!("{a}/wftr-noext"), &b, Overwrite::Fail)
+        .await?;
+    assert!(wft.stat(format!("{a}/wftr-noext")).await?.is_none());
+    assert_eq!(download(wft, &format!("{b}/wftr-noext"), 0).await?, b"none");
+    assert_eq!(
+        download(wft, &format!("{b}/wftr-one.txt"), 0).await?,
+        b"one"
+    );
+
+    let (c, d) = (format!("{SCRATCH}/wftr-c"), format!("{SCRATCH}/d"));
+    wft.copy_dir(&a, &c, Overwrite::Fail).await?;
+    assert!(matches!(
+        wft.copy_dir(&a, &c, Overwrite::Fail).await,
+        Err(Error::AlreadyExists(_))
+    ));
+    assert!(matches!(
+        wft.move_dir(&a, format!("{a}/sub/inside"), Overwrite::Fail)
+            .await,
+        Err(Error::InvalidPath(_))
+    ));
+    wft.move_dir(&c, &d, Overwrite::Fail).await?;
+    assert!(wft.stat(&c).await?.is_none());
+    assert_eq!(
+        download(wft, &format!("{d}/wftr-one.txt"), 0).await?,
+        b"one"
+    );
+    assert_eq!(
+        download(wft, &format!("{d}/sub/deep.txt"), 0).await?,
+        b"deep"
+    );
+    assert!(wft.stat(format!("{a}/sub/deep.txt")).await?.is_some());
+
+    wft.trash([SCRATCH]).await?;
+    assert!(wft.stat(SCRATCH).await?.is_none());
+    assert!(own_trash(wft).await?.contains(&"wftr-workflow".to_owned()));
+    Ok(())
+}
+
+async fn connect(server: &Server) -> Wft {
+    let wft = Wft::new(server.address).await.unwrap();
+    server.add_dir("Download");
+    server.take_requests();
+    wft
+}
+
+#[tokio::test]
+async fn workflow_against_the_simulator() {
+    let server = Server::start();
+    let wft = connect(&server).await;
+    workflow(&wft).await.unwrap();
+    assert!(server.file_names().is_empty());
+    wft.empty_trash().await.unwrap();
+    assert!(server.trash_names().is_empty());
+}
+
+#[tokio::test]
+#[ignore = "needs a phone: set WFT_ADDR"]
+async fn workflow_against_a_phone() {
+    let address: SocketAddr = std::env::var("WFT_ADDR")
+        .expect("WFT_ADDR")
+        .parse()
+        .unwrap();
+    let wft = Wft::new(address).await.unwrap();
+    assert!(
+        wft.stat(SCRATCH).await.unwrap().is_none(),
+        "{SCRATCH} exists"
+    );
+    assert!(
+        own_trash(&wft).await.unwrap().is_empty(),
+        "the trash holds {PREFIX}*"
+    );
+
+    // A spawned task turns a failed assertion into an error, so the cleanup still runs.
+    let client = wft.clone();
+    let result = tokio::spawn(async move { workflow(&client).await }).await;
+    if wft.stat(SCRATCH).await.unwrap().is_some() {
+        wft.trash([SCRATCH]).await.unwrap();
+    }
+    let leftovers: Vec<String> = (own_trash(&wft).await.unwrap().iter())
+        .map(|name| absolute(&wft, &format!("{TRASH}/{name}")))
+        .collect();
+    reqwest::Client::new()
+        .post(format!("http://{address}/api/delete-permanently"))
+        .header("Content-Type", "application/json")
+        .body(serde_json::json!({ "filePaths": leftovers }).to_string())
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    result.unwrap().unwrap();
+    assert!(own_trash(&wft).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn invalid_paths_and_failed_checks_send_no_change() {
+    let server = Server::start();
+    let wft = connect(&server).await;
+    server.add_file("a/x.txt", b"x");
+    server.add_file("b/x.txt", b"other");
+    server.add_dir("c");
+    server.take_requests();
+
+    for invalid in ["", "/", "a/../x"] {
+        assert!(
+            matches!(wft.mkdir(invalid).await, Err(Error::InvalidPath(_))),
+            "{invalid:?}"
+        );
+    }
+    assert!(matches!(
+        wft.trash(["a/x.txt", "/"]).await,
+        Err(Error::InvalidPath(_))
+    ));
+    assert!(matches!(
+        wft.copy_dir("", "x", Overwrite::Fail).await,
+        Err(Error::InvalidPath(_))
+    ));
+    assert!(
+        server.take_requests().is_empty(),
+        "invalid paths must not reach the server"
+    );
+
+    let checks = [
+        wft.copy_file("a/x.txt", "b", Overwrite::Fail).await,
+        wft.copy_file("a/x.txt", "a", Overwrite::Fail).await,
+        wft.copy_file("a/none", "c", Overwrite::Fail).await,
+        wft.copy_file("a/x.txt", "missing", Overwrite::Fail).await,
+        wft.move_dir("a", "a", Overwrite::Fail).await,
+    ];
+    assert!(checks.iter().all(Result::is_err), "{checks:?}");
+    assert!(
+        server
+            .take_requests()
+            .iter()
+            .all(|request| request.starts_with("GET "))
+    );
+    assert_eq!(server.file_names(), ["a/x.txt", "b/x.txt"]);
+}
+
+#[tokio::test]
+async fn a_copy_or_move_the_server_ignored_is_not_applied() {
+    let server = Server::start();
+    let wft = connect(&server).await;
+    server.add_file("a/x.txt", b"x");
+    server.add_dir("b");
+    server.ignore_copy_move(true);
+
+    let copy = wft.copy_file("a/x.txt", "b", Overwrite::Fail).await;
+    assert!(matches!(copy, Err(Error::NotApplied(path)) if path == "b/x.txt"));
+    let moved = wft.move_file("a/x.txt", "b", Overwrite::Fail).await;
+    assert!(matches!(moved, Err(Error::NotApplied(_))));
+}
+
+#[tokio::test]
+async fn a_short_upload_reader_stores_nothing() {
+    let server = Server::start();
+    let wft = connect(&server).await;
+    server.add_dir("docs");
+    let result = wft
+        .upload(
+            "docs",
+            "a.txt",
+            Cursor::new(vec![1, 2]),
+            5,
+            Overwrite::Fail,
+            |_| ControlFlow::Continue(()),
+        )
+        .await;
+    assert!(result.is_err());
+    assert!(server.file_names().is_empty());
+}
+
+#[tokio::test]
+async fn download_restarts_when_range_is_ignored_and_reports_statuses() {
+    let server = Server::start();
+    let wft = connect(&server).await;
+    server.add_file("f.bin", b"0123456789");
+
+    server.ignore_range(true);
+    let restarted = wft.download(absolute(&wft, "f.bin"), 4).await.unwrap();
+    assert_eq!((restarted.offset(), restarted.total_size()), (0, Some(10)));
+    assert_eq!(download(&wft, "f.bin", 4).await.unwrap(), b"0123456789");
+    server.ignore_range(false);
+
+    assert!(matches!(
+        download(&wft, "none.bin", 0).await,
+        Err(Error::HttpStatus { status: 404, .. })
+    ));
+    assert!(matches!(
+        download(&wft, "f.bin", 10).await,
+        Err(Error::HttpStatus { status: 416, .. })
+    ));
+}
