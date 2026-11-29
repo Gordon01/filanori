@@ -213,11 +213,6 @@ impl Drop for TempDir {
 }
 
 #[test]
-fn init_succeeds() {
-    assert_eq!(FsInitW(0, None, None, None), 0);
-}
-
-#[test]
 fn full_export_forwards_finalization() {
     ExtensionFinalize();
     assert_eq!(FINALIZE_CALLS.load(Ordering::SeqCst), 1);

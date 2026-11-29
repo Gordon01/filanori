@@ -5,8 +5,8 @@ enumeration, and safe host callbacks. Control it through filesystem operations; 
 [`wfx-host` scenario tests](../wfx-host/tests/scenarios.rs) use the same interface.
 See the crate rustdoc for the JSON script schema and path conventions.
 
-The mock's backend tests also drive the safe trait directly; `wfx-host` is an
-integration consumer, not a separate implementation of the plugin infrastructure.
+The mock's own tests call its exports directly; `wfx-host` is an integration
+consumer, not a separate implementation of the plugin infrastructure.
 
 ## Build
 

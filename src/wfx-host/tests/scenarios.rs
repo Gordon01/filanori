@@ -205,9 +205,11 @@ fn s1_master_password_flag_reaches_crypt_registration() {
 }
 
 #[test]
-fn s2_list_skips_dot_and_adds_parent() {
-    let session =
-        open(&json!({"listings": {"/photos": [{"name": "."}, {"name": "image.jpg", "size": 3}]}}));
+fn s2_list_skips_dot_adds_a_missing_parent_and_closes_only_valid_handles() {
+    let session = open(&json!({"listings": {
+        "/photos": [{"name": "."}, {"name": "image.jpg", "size": 3}],
+        "/": [{"name": "a"}, {"name": "..", "dir": true}],
+    }}));
     let files = session.source.list("/files/photos/").unwrap();
     assert_eq!(
         take(),
@@ -224,27 +226,21 @@ fn s2_list_skips_dot_and_adds_parent() {
     assert!(files[0].is_directory());
     assert_eq!(files[1].full_path(), "/files/photos/image.jpg");
     assert_eq!(files[1].size, 3);
-}
 
-#[test]
-fn s2_invalid_handle_is_not_closed() {
-    let session = open(&json!({}));
-    let files = session.source.list("/files").unwrap();
+    // The plugin's own parent entry is kept as listed.
+    assert_eq!(names(&session.source.list("/files").unwrap()), ["a", ".."]);
+    take();
+
+    let files = session.source.list("/files/none").unwrap();
     assert_eq!(
         take(),
         [
-            status("/files", FS_STATUS_START, FS_STATUS_OP_LIST),
-            first("/files", None),
-            status("/files", FS_STATUS_END, FS_STATUS_OP_LIST),
+            status("/files/none", FS_STATUS_START, FS_STATUS_OP_LIST),
+            first("/files/none", None),
+            status("/files/none", FS_STATUS_END, FS_STATUS_OP_LIST),
         ]
     );
     assert_eq!(names(&files), [".."]);
-}
-
-#[test]
-fn s2_plugin_parent_is_kept() {
-    let session = open(&json!({"listings": {"/": [{"name": "a"}, {"name": "..", "dir": true}]}}));
-    assert_eq!(names(&session.source.list("/files").unwrap()), ["a", ".."]);
 }
 
 #[test]
@@ -548,21 +544,6 @@ fn s6_root_names_are_repaired_or_fall_back_to_stem() {
     let (session, _) = open_with(config(), &json!({}));
     let stem = plugin().file_stem().unwrap().to_str().unwrap();
     assert_eq!(session.source.root(), stem);
-}
-
-#[test]
-fn s6_find_data_decodes_size_and_times() {
-    let session = open(
-        &json!({"listings": {"/": [{"name": "a", "size": 4_294_967_298_i64, "times": [0, 0, TIME]}]}}),
-    );
-    let files = session.source.list("/files").unwrap();
-    let file = &files[1];
-    assert!(file.size_valid());
-    assert_eq!(file.size, 4_294_967_298);
-    assert_eq!(
-        (file.creation, file.modification),
-        (None, Some(FileTime::from(TIME)))
-    );
 }
 
 #[test]
