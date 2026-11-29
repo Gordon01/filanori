@@ -350,8 +350,8 @@ and body, and a body that does not match the expected type is a format error.
 
 **FR-021 - Storage flags (observed).** `GET /api/has-sd-card`,
 `/api/has-sd-card-read-only`, `/api/has-mounted-storage`, and
-`/api/has-mounted-root-folder` each return a bare JSON boolean, `false` on the
-observed phone, which has no SD card. Without one,
+`/api/has-mounted-root-folder` each return a bare JSON boolean. All four were
+`false` on the observed phone, which has no SD card. Without one,
 `GET /api/directory/sd/` returns `404`. **(web UI)** The browser lists an SD
 card through `/api/directory/sd/{path}` with the `/storage/emulated/N/` prefix
 removed from `{path}`. ([observation], [web client][web-ui])
@@ -500,7 +500,9 @@ file: a clash is saved as `name_1.ext`. Components of `..` are neutralized, so
 `../esc.txt` stayed inside the target folder. The response body is
 `text/plain` and always reads ` is uploaded to 'uploads/{filename}'`, with a
 leading space and whatever folder was used, so it must not be parsed. A body
-that is not multipart returns `400`, and a target of `/` returns
+that is not multipart returns `400` with the text
+`Upload interrupted: Failed to parse multipart: Content-Type should be multipart/* but it is {type}`,
+and a target of `/` returns
 `500 /r.txt: open failed: EROFS (Read-only file system)`. **(web UI)** The
 browser reads status `401` as an expired session, `413` as too large, `403` as
 no permission, `404` as a missing folder, and `500` or above as a failed save,
@@ -514,10 +516,15 @@ body. `destinationPath` is the parent folder, and an item keeps its base
 name; a rename is not possible. A missing destination is created, and missing
 sources are ignored. A clash saves `name_copy_1.ext`, and an extensionless
 name gets a trailing dot, `name_copy_1.`. A body without the fields, `{}`,
-still returns `200`, and a body that is not JSON returns `415`. A file is
-copied or moved completely. **A folder is not:** the server creates an empty
-folder at the destination without its contents, and a move leaves the source
-folder and everything in it in place. ([observation])
+still returns `200`. A body without the JSON content type returns `415`, and
+invalid JSON returns `500` with the Gson exception as text, for example
+`java.lang.IllegalStateException: Expected BEGIN_OBJECT but was STRING at line 1 column 1 path $`.
+A file is copied or moved completely. **A folder copy is not:** the server
+creates an empty folder at the destination without its contents. In the
+recorded transcript, a folder move into a destination without that name moved
+the folder with its contents, but an earlier probe saw a move leave the source
+folder in place, so the client does not rely on folder moves (FR-049).
+([observation], [transcript])
 
 **FR-037 - Delete to the trash (observed).** `POST /api/delete-files` with
 `{"filePaths":[{path}…]}` returns `200 OK` with an empty body and moves each
@@ -629,6 +636,17 @@ last. A failure leaves the work done so far. ([client], [copy])
 through FR-024. `speed_test` times the download and fails when the body
 exceeds 16 MiB. ([client], [info])
 
+### Performance
+
+**FR-051 - Latency (observed).** Over Wi-Fi 5 with a 6 ms round trip, most
+endpoints answer in 10 to 20 ms and a listing adds about 0.2 ms per entry.
+`get-storage-details` takes 1.7 to 3.1 s, which `Wft::new` pays on every
+connect. Bulk operations cost per item: about 30 ms per path for copy, move,
+and delete, about 7 ms per file to trash a folder, and about 17 ms per file to
+empty the trash, so 1000 files took 7 s and 18 s. A single upload or download
+reaches 11 to 12 MB/s for files of 16 MiB or more, and four in parallel share
+about 13 MB/s. A slow call does not delay other requests. ([observation])
+
 ## Success criteria
 
 - **SC-001:** S1 returns exactly one result per live server name, with its
@@ -664,6 +682,9 @@ exceeds 16 MiB. ([client], [info])
   server ignored returns `NotApplied`.
 - **SC-012:** S11 ends an upload whose callback returns `Break` with `Cancelled`
   and leaves no partial file on the observed phone.
+- **SC-013:** The `wft-mock` simulator answers the recorded script of S3, S4,
+  S5, S8, and S9 with the statuses, content types, ranges, and normalized
+  bodies of the phone, step for step. ([transcript])
 
 S10 has no criterion because login was disabled on the observed phone. Each
 criterion applies only under its scenario's stated conditions.
@@ -711,6 +732,11 @@ curl -H 'Content-Type: application/json' \
 curl -X POST 'http://192.0.2.10:1234/api/empty-trash?IS_SD_CARD=false'
 ```
 
+The write behavior of FR-033 through FR-038 is also kept as a transcript of
+71 requests and responses, recorded on the same phone on 2026-11-30 by the
+`wft-mock` test `record_the_phone` inside a scratch folder, and replayed
+against the simulator by `simulator_matches_the_recording` ([transcript]).
+
 The **(web UI)** requirements come from the Angular bundle `main.*.js` that the
 app serves at `/app/`, version `main.d8fbc3f1b19bc6b7.js` for 4.1.2.
 
@@ -743,5 +769,6 @@ Content-Length: 4
 [rfc6763]: https://www.rfc-editor.org/rfc/rfc6763
 [rfc9110-range]: https://www.rfc-editor.org/rfc/rfc9110#name-range-requests
 [storage]: ../src/storage.rs
+[transcript]: ../../wft-mock/fixtures/phone-4.1.2.json
 [upload]: ../src/upload.rs
 [web-ui]: http://192.0.2.10:1234/app/

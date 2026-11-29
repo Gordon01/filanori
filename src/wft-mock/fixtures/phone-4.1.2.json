@@ -1,0 +1,1462 @@
+{
+  "device": "WiFi File Transfer 4.1.2, Android 13, root /storage/emulated/0",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/ping"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/plain; charset=UTF-8"
+        },
+        "body": "pong"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/get-app-info"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "features": [
+            "browser-zip-download"
+          ],
+          "isPro": false,
+          "version": "4.1.2",
+          "versionCode": 40102
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/login-enabled"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "loginEnabled": false
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/wifi-status"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "band": "5GHz",
+          "isHotspot": false,
+          "linkSpeedMbps": 0,
+          "standard": "Wi-Fi 5 (802.11ac)"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/get-trash-paths"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "Root": "/storage/emulated/0/.FileTransfer/.Trash",
+          "SDCard": "/.FileTransfer/.Trash"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/has-sd-card"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": false
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/has-sd-card-read-only"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": false
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/has-mounted-storage"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": false
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/has-mounted-root-folder"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": false
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/get-platform-info"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "platform": "android"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/check-manage-storage-permission"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "isExternalStorageManager": true
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/get-android-version"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "RELEASE": "13",
+          "SDK_INT": 33
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/get-storage-details"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": [
+          {
+            "availableBytes": 0,
+            "name": "DCIM",
+            "path": "/storage/emulated/0/DCIM",
+            "rootPath": "/storage/emulated/0",
+            "size": 0,
+            "totalBytes": 0
+          },
+          {
+            "availableBytes": 0,
+            "name": "Pictures",
+            "path": "/storage/emulated/0/Pictures",
+            "rootPath": "/storage/emulated/0",
+            "size": 0,
+            "totalBytes": 0
+          },
+          {
+            "availableBytes": 0,
+            "name": "Movies",
+            "path": "/storage/emulated/0/Movies",
+            "rootPath": "/storage/emulated/0",
+            "size": 0,
+            "totalBytes": 0
+          },
+          {
+            "availableBytes": 0,
+            "name": "Music",
+            "path": "/storage/emulated/0/Music",
+            "rootPath": "/storage/emulated/0",
+            "size": 0,
+            "totalBytes": 0
+          },
+          {
+            "availableBytes": 0,
+            "name": "Download",
+            "path": "/storage/emulated/0/Download",
+            "rootPath": "/storage/emulated/0",
+            "size": 0,
+            "totalBytes": 0
+          },
+          {
+            "availableBytes": 0,
+            "name": "Documents",
+            "path": "/storage/emulated/0/Documents",
+            "rootPath": "/storage/emulated/0",
+            "size": 0,
+            "totalBytes": 0
+          }
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/copy-files"
+      },
+      "response": {
+        "status": 404,
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/no-such-endpoint"
+      },
+      "response": {
+        "status": 404,
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/directory"
+      },
+      "response": {
+        "status": 404,
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/directory/"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "error": "path: / is not a directory"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/directory/storage/emulated/0/Download/wftr-scratch"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "error": "path: /storage/emulated/0/Download/wftr-scratch is not a directory"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/directory/storage/emulated/0/.FileTransfer/.Trash"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {}
+      }
+    },
+    {
+      "request": {
+        "method": "PATCH",
+        "target": "/%2Fstorage%2Femulated%2F0%2FDownload%2Fwftr-scratch/"
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "content-type": "text/plain; charset=UTF-8"
+        },
+        "body": "Folder created!"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/directory/storage/emulated/0/Download/wftr-scratch"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {}
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/directory/storage/emulated/0/Download/wftr-scratch/"
+      },
+      "response": {
+        "status": 404,
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "PATCH",
+        "target": "/%2Fstorage%2Femulated%2F0%2FDownload%2Fwftr-scratch/"
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "content-type": "text/plain; charset=UTF-8"
+        },
+        "body": "Folder already exists!"
+      }
+    },
+    {
+      "request": {
+        "method": "PATCH",
+        "target": "/%2Fstorage%2Femulated%2F0%2FDownload%2Fwftr-scratch%2Fmissing%2Fchild/"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "text/plain; charset=UTF-8"
+        },
+        "body": "Parent folder does not exist!"
+      }
+    },
+    {
+      "request": {
+        "method": "PATCH",
+        "target": "/%2Fstorage%2Femulated%2F0%2FDownload%2Fwftr-scratch%2F%D0%BF%D0%B0%D0%BF%D0%BA%D0%B0%20%E2%9C%93/"
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "content-type": "text/plain; charset=UTF-8"
+        },
+        "body": "Folder created!"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "target": "/%2Fstorage%2Femulated%2F0%2FDownload%2Fwftr-scratch/",
+        "body": {
+          "type": "multipart",
+          "filename": "wftr-a.txt",
+          "content": "hello"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/plain; charset=UTF-8"
+        },
+        "body": " is uploaded to 'uploads/wftr-a.txt'"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "target": "/%2Fstorage%2Femulated%2F0%2FDownload%2Fwftr-scratch/",
+        "body": {
+          "type": "multipart",
+          "filename": "wftr-a.txt",
+          "content": "again"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/plain; charset=UTF-8"
+        },
+        "body": " is uploaded to 'uploads/wftr-a.txt'"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "target": "/%2Fstorage%2Femulated%2F0%2FDownload%2Fwftr-scratch/",
+        "body": {
+          "type": "multipart",
+          "filename": "файл ✓.txt",
+          "content": "uni"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/plain; charset=UTF-8"
+        },
+        "body": " is uploaded to 'uploads/файл ✓.txt'"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "target": "/%2Fstorage%2Femulated%2F0%2FDownload%2Fwftr-scratch/",
+        "body": {
+          "type": "multipart",
+          "filename": "wftr-noext",
+          "content": "x"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/plain; charset=UTF-8"
+        },
+        "body": " is uploaded to 'uploads/wftr-noext'"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "target": "/%2Fstorage%2Femulated%2F0%2FDownload%2Fwftr-scratch/",
+        "body": {
+          "type": "multipart",
+          "filename": "wftr-noext",
+          "content": "y"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/plain; charset=UTF-8"
+        },
+        "body": " is uploaded to 'uploads/wftr-noext'"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "target": "/%2Fstorage%2Femulated%2F0%2FDownload%2Fwftr-scratch/",
+        "body": {
+          "type": "multipart",
+          "filename": "wftr-sub/deep/c.txt",
+          "content": "c"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/plain; charset=UTF-8"
+        },
+        "body": " is uploaded to 'uploads/wftr-sub/deep/c.txt'"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "target": "/%2Fstorage%2Femulated%2F0%2FDownload%2Fwftr-scratch%2Fauto/",
+        "body": {
+          "type": "multipart",
+          "filename": "n.txt",
+          "content": "n"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/plain; charset=UTF-8"
+        },
+        "body": " is uploaded to 'uploads/n.txt'"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "target": "/%2Fstorage%2Femulated%2F0%2FDownload%2Fwftr-scratch/",
+        "body": {
+          "type": "raw",
+          "content_type": "text/plain",
+          "text": "not multipart"
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "text/plain; charset=UTF-8"
+        },
+        "body": "Upload interrupted: Failed to parse multipart: Content-Type should be multipart/* but it is text/plain"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/directory/storage/emulated/0/Download/wftr-scratch"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "directories": [
+            {
+              "extension": "",
+              "modified": 0,
+              "name": "auto",
+              "path": "/storage/emulated/0/Download/wftr-scratch/auto",
+              "size": 0
+            },
+            {
+              "extension": "",
+              "modified": 0,
+              "name": "wftr-sub",
+              "path": "/storage/emulated/0/Download/wftr-scratch/wftr-sub",
+              "size": 0
+            },
+            {
+              "extension": "",
+              "modified": 0,
+              "name": "папка ✓",
+              "path": "/storage/emulated/0/Download/wftr-scratch/папка ✓",
+              "size": 0
+            }
+          ],
+          "files": [
+            {
+              "extension": "txt",
+              "modified": 0,
+              "name": "wftr-a.txt",
+              "path": "/storage/emulated/0/Download/wftr-scratch/wftr-a.txt",
+              "size": 5
+            },
+            {
+              "extension": "txt",
+              "modified": 0,
+              "name": "wftr-a_1.txt",
+              "path": "/storage/emulated/0/Download/wftr-scratch/wftr-a_1.txt",
+              "size": 5
+            },
+            {
+              "extension": "",
+              "modified": 0,
+              "name": "wftr-noext",
+              "path": "/storage/emulated/0/Download/wftr-scratch/wftr-noext",
+              "size": 1
+            },
+            {
+              "extension": "",
+              "modified": 0,
+              "name": "wftr-noext_1",
+              "path": "/storage/emulated/0/Download/wftr-scratch/wftr-noext_1",
+              "size": 1
+            },
+            {
+              "extension": "txt",
+              "modified": 0,
+              "name": "файл ✓.txt",
+              "path": "/storage/emulated/0/Download/wftr-scratch/файл ✓.txt",
+              "size": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/directory/storage/emulated/0/Download/wftr-scratch/wftr-sub/deep"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "files": [
+            {
+              "extension": "txt",
+              "modified": 0,
+              "name": "c.txt",
+              "path": "/storage/emulated/0/Download/wftr-scratch/wftr-sub/deep/c.txt",
+              "size": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/directory/storage/emulated/0/Download/wftr-scratch/auto"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "files": [
+            {
+              "extension": "txt",
+              "modified": 0,
+              "name": "n.txt",
+              "path": "/storage/emulated/0/Download/wftr-scratch/auto/n.txt",
+              "size": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/storage/emulated/0/Download/wftr-scratch/wftr-a.txt"
+      },
+      "response": {
+        "status": 200,
+        "body": "hello"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/storage/emulated/0/Download/wftr-scratch/wftr-a_1.txt"
+      },
+      "response": {
+        "status": 200,
+        "body": "again"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/storage/emulated/0/Download/wftr-scratch/wftr-a.txt",
+        "range": "bytes=2-"
+      },
+      "response": {
+        "status": 206,
+        "headers": {
+          "content-range": "bytes 2-4/5"
+        },
+        "body": "llo"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/storage/emulated/0/Download/wftr-scratch/wftr-a.txt",
+        "range": "bytes=5-"
+      },
+      "response": {
+        "status": 416,
+        "headers": {
+          "content-range": "bytes */5"
+        },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/storage/emulated/0/Download/wftr-scratch/missing.txt"
+      },
+      "response": {
+        "status": 404,
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/storage/emulated/0/Download/wftr-scratch/wftr-sub"
+      },
+      "response": {
+        "status": 404,
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "target": "/api/copy-files",
+        "body": {
+          "type": "json",
+          "value": {
+            "destinationPath": "/storage/emulated/0/Download/wftr-scratch/dst",
+            "filePaths": [
+              "/storage/emulated/0/Download/wftr-scratch/wftr-a.txt",
+              "/storage/emulated/0/Download/wftr-scratch/wftr-noext"
+            ]
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "target": "/api/copy-files",
+        "body": {
+          "type": "json",
+          "value": {
+            "destinationPath": "/storage/emulated/0/Download/wftr-scratch/dst",
+            "filePaths": [
+              "/storage/emulated/0/Download/wftr-scratch/wftr-a.txt",
+              "/storage/emulated/0/Download/wftr-scratch/wftr-noext"
+            ]
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "target": "/api/copy-files",
+        "body": {
+          "type": "json",
+          "value": {
+            "destinationPath": "/storage/emulated/0/Download/wftr-scratch/dst",
+            "filePaths": [
+              "/storage/emulated/0/Download/wftr-scratch/wftr-sub"
+            ]
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/directory/storage/emulated/0/Download/wftr-scratch/dst"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "directories": [
+            {
+              "extension": "",
+              "modified": 0,
+              "name": "wftr-sub",
+              "path": "/storage/emulated/0/Download/wftr-scratch/dst/wftr-sub",
+              "size": 0
+            }
+          ],
+          "files": [
+            {
+              "extension": "txt",
+              "modified": 0,
+              "name": "wftr-a.txt",
+              "path": "/storage/emulated/0/Download/wftr-scratch/dst/wftr-a.txt",
+              "size": 5
+            },
+            {
+              "extension": "txt",
+              "modified": 0,
+              "name": "wftr-a_copy_1.txt",
+              "path": "/storage/emulated/0/Download/wftr-scratch/dst/wftr-a_copy_1.txt",
+              "size": 5
+            },
+            {
+              "extension": "",
+              "modified": 0,
+              "name": "wftr-noext",
+              "path": "/storage/emulated/0/Download/wftr-scratch/dst/wftr-noext",
+              "size": 1
+            },
+            {
+              "extension": "",
+              "modified": 0,
+              "name": "wftr-noext_copy_1.",
+              "path": "/storage/emulated/0/Download/wftr-scratch/dst/wftr-noext_copy_1.",
+              "size": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/directory/storage/emulated/0/Download/wftr-scratch/dst/wftr-sub"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {}
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "target": "/api/copy-files",
+        "body": {
+          "type": "json",
+          "value": {
+            "destinationPath": "/storage/emulated/0/Download/wftr-scratch/dst",
+            "filePaths": [
+              "/storage/emulated/0/Download/wftr-scratch/missing"
+            ]
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "target": "/api/copy-files",
+        "body": {
+          "type": "json",
+          "value": {}
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "target": "/api/move-files",
+        "body": {
+          "type": "raw",
+          "content_type": "application/json",
+          "text": "not json"
+        }
+      },
+      "response": {
+        "status": 500,
+        "headers": {
+          "content-type": "text/plain; charset=UTF-8"
+        },
+        "body": "java.lang.IllegalStateException: Expected BEGIN_OBJECT but was STRING at line 1 column 1 path $"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "target": "/api/move-files",
+        "body": {
+          "type": "json",
+          "value": {
+            "destinationPath": "/storage/emulated/0/Download/wftr-scratch/moved",
+            "filePaths": [
+              "/storage/emulated/0/Download/wftr-scratch/wftr-a_1.txt"
+            ]
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "target": "/api/move-files",
+        "body": {
+          "type": "json",
+          "value": {
+            "destinationPath": "/storage/emulated/0/Download/wftr-scratch/moved",
+            "filePaths": [
+              "/storage/emulated/0/Download/wftr-scratch/wftr-sub"
+            ]
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/directory/storage/emulated/0/Download/wftr-scratch"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "directories": [
+            {
+              "extension": "",
+              "modified": 0,
+              "name": "auto",
+              "path": "/storage/emulated/0/Download/wftr-scratch/auto",
+              "size": 0
+            },
+            {
+              "extension": "",
+              "modified": 0,
+              "name": "dst",
+              "path": "/storage/emulated/0/Download/wftr-scratch/dst",
+              "size": 0
+            },
+            {
+              "extension": "",
+              "modified": 0,
+              "name": "moved",
+              "path": "/storage/emulated/0/Download/wftr-scratch/moved",
+              "size": 0
+            },
+            {
+              "extension": "",
+              "modified": 0,
+              "name": "папка ✓",
+              "path": "/storage/emulated/0/Download/wftr-scratch/папка ✓",
+              "size": 0
+            }
+          ],
+          "files": [
+            {
+              "extension": "txt",
+              "modified": 0,
+              "name": "wftr-a.txt",
+              "path": "/storage/emulated/0/Download/wftr-scratch/wftr-a.txt",
+              "size": 5
+            },
+            {
+              "extension": "",
+              "modified": 0,
+              "name": "wftr-noext",
+              "path": "/storage/emulated/0/Download/wftr-scratch/wftr-noext",
+              "size": 1
+            },
+            {
+              "extension": "",
+              "modified": 0,
+              "name": "wftr-noext_1",
+              "path": "/storage/emulated/0/Download/wftr-scratch/wftr-noext_1",
+              "size": 1
+            },
+            {
+              "extension": "txt",
+              "modified": 0,
+              "name": "файл ✓.txt",
+              "path": "/storage/emulated/0/Download/wftr-scratch/файл ✓.txt",
+              "size": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/directory/storage/emulated/0/Download/wftr-scratch/moved"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "directories": [
+            {
+              "extension": "",
+              "modified": 0,
+              "name": "wftr-sub",
+              "path": "/storage/emulated/0/Download/wftr-scratch/moved/wftr-sub",
+              "size": 0
+            }
+          ],
+          "files": [
+            {
+              "extension": "txt",
+              "modified": 0,
+              "name": "wftr-a_1.txt",
+              "path": "/storage/emulated/0/Download/wftr-scratch/moved/wftr-a_1.txt",
+              "size": 5
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/directory/storage/emulated/0/Download/wftr-scratch/moved/wftr-sub/deep"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "files": [
+            {
+              "extension": "txt",
+              "modified": 0,
+              "name": "c.txt",
+              "path": "/storage/emulated/0/Download/wftr-scratch/moved/wftr-sub/deep/c.txt",
+              "size": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/directory/storage/emulated/0/Download/wftr-scratch/wftr-sub"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "error": "path: /storage/emulated/0/Download/wftr-scratch/wftr-sub is not a directory"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "target": "/api/delete-files",
+        "body": {
+          "type": "json",
+          "value": {
+            "filePaths": [
+              "/storage/emulated/0/Download/wftr-scratch/dst/wftr-a.txt",
+              "/storage/emulated/0/Download/wftr-scratch/missing"
+            ]
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "target": "/api/delete-files",
+        "body": {
+          "type": "json",
+          "value": {
+            "filePaths": [
+              "/storage/emulated/0/Download/wftr-scratch/wftr-a.txt"
+            ]
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "target": "/api/delete-files",
+        "body": {
+          "type": "json",
+          "value": {
+            "filePaths": [
+              "/storage/emulated/0/Download/wftr-scratch/wftr-noext",
+              "/storage/emulated/0/Download/wftr-scratch/dst/wftr-noext"
+            ]
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "target": "/api/delete-files",
+        "body": {
+          "type": "json",
+          "value": {
+            "filePaths": [
+              "/storage/emulated/0/Download/wftr-scratch/moved/wftr-sub"
+            ]
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/directory/storage/emulated/0/.FileTransfer/.Trash"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "directories": [
+            {
+              "extension": "",
+              "modified": 0,
+              "name": "wftr-sub",
+              "path": "/storage/emulated/0/.FileTransfer/.Trash/wftr-sub",
+              "size": 0
+            }
+          ],
+          "files": [
+            {
+              "extension": "txt",
+              "modified": 0,
+              "name": "wftr-a.txt",
+              "path": "/storage/emulated/0/.FileTransfer/.Trash/wftr-a.txt",
+              "size": 5
+            },
+            {
+              "extension": "txt",
+              "modified": 0,
+              "name": "wftr-a_copy_1.txt",
+              "path": "/storage/emulated/0/.FileTransfer/.Trash/wftr-a_copy_1.txt",
+              "size": 5
+            },
+            {
+              "extension": "",
+              "modified": 0,
+              "name": "wftr-noext",
+              "path": "/storage/emulated/0/.FileTransfer/.Trash/wftr-noext",
+              "size": 1
+            },
+            {
+              "extension": "",
+              "modified": 0,
+              "name": "wftr-noext_copy_1.",
+              "path": "/storage/emulated/0/.FileTransfer/.Trash/wftr-noext_copy_1.",
+              "size": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/directory/storage/emulated/0/.FileTransfer/.Trash/wftr-sub/deep"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "files": [
+            {
+              "extension": "txt",
+              "modified": 0,
+              "name": "c.txt",
+              "path": "/storage/emulated/0/.FileTransfer/.Trash/wftr-sub/deep/c.txt",
+              "size": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "target": "/api/delete-permanently",
+        "body": {
+          "type": "json",
+          "value": {
+            "filePaths": [
+              "/storage/emulated/0/Download/wftr-scratch/dst/wftr-noext_copy_1."
+            ]
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/directory/storage/emulated/0/Download/wftr-scratch/dst"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "directories": [
+            {
+              "extension": "",
+              "modified": 0,
+              "name": "wftr-sub",
+              "path": "/storage/emulated/0/Download/wftr-scratch/dst/wftr-sub",
+              "size": 0
+            }
+          ],
+          "files": [
+            {
+              "extension": "txt",
+              "modified": 0,
+              "name": "wftr-a_copy_1.txt",
+              "path": "/storage/emulated/0/Download/wftr-scratch/dst/wftr-a_copy_1.txt",
+              "size": 5
+            },
+            {
+              "extension": "",
+              "modified": 0,
+              "name": "wftr-noext_copy_1.",
+              "path": "/storage/emulated/0/Download/wftr-scratch/dst/wftr-noext_copy_1.",
+              "size": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "target": "/api/delete-permanently",
+        "body": {
+          "type": "json",
+          "value": {
+            "filePaths": [
+              "/storage/emulated/0/.FileTransfer/.Trash/wftr-a.txt",
+              "/storage/emulated/0/.FileTransfer/.Trash/wftr-sub"
+            ]
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/directory/storage/emulated/0/.FileTransfer/.Trash"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "files": [
+            {
+              "extension": "txt",
+              "modified": 0,
+              "name": "wftr-a_copy_1.txt",
+              "path": "/storage/emulated/0/.FileTransfer/.Trash/wftr-a_copy_1.txt",
+              "size": 5
+            },
+            {
+              "extension": "",
+              "modified": 0,
+              "name": "wftr-noext",
+              "path": "/storage/emulated/0/.FileTransfer/.Trash/wftr-noext",
+              "size": 1
+            },
+            {
+              "extension": "",
+              "modified": 0,
+              "name": "wftr-noext_copy_1.",
+              "path": "/storage/emulated/0/.FileTransfer/.Trash/wftr-noext_copy_1.",
+              "size": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "target": "/api/delete-files",
+        "body": {
+          "type": "json",
+          "value": {
+            "filePaths": [
+              "/storage/emulated/0/Download/wftr-scratch"
+            ]
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/directory/storage/emulated/0/.FileTransfer/.Trash"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "directories": [
+            {
+              "extension": "",
+              "modified": 0,
+              "name": "wftr-scratch",
+              "path": "/storage/emulated/0/.FileTransfer/.Trash/wftr-scratch",
+              "size": 0
+            }
+          ],
+          "files": [
+            {
+              "extension": "txt",
+              "modified": 0,
+              "name": "wftr-a_copy_1.txt",
+              "path": "/storage/emulated/0/.FileTransfer/.Trash/wftr-a_copy_1.txt",
+              "size": 5
+            },
+            {
+              "extension": "",
+              "modified": 0,
+              "name": "wftr-noext",
+              "path": "/storage/emulated/0/.FileTransfer/.Trash/wftr-noext",
+              "size": 1
+            },
+            {
+              "extension": "",
+              "modified": 0,
+              "name": "wftr-noext_copy_1.",
+              "path": "/storage/emulated/0/.FileTransfer/.Trash/wftr-noext_copy_1.",
+              "size": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "target": "/api/delete-permanently",
+        "body": {
+          "type": "json",
+          "value": {
+            "filePaths": [
+              "/storage/emulated/0/.FileTransfer/.Trash/wftr-a_copy_1.txt",
+              "/storage/emulated/0/.FileTransfer/.Trash/wftr-noext",
+              "/storage/emulated/0/.FileTransfer/.Trash/wftr-noext_copy_1",
+              "/storage/emulated/0/.FileTransfer/.Trash/wftr-noext_copy_1.",
+              "/storage/emulated/0/.FileTransfer/.Trash/wftr-scratch"
+            ]
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/directory/storage/emulated/0/Download/wftr-scratch"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "error": "path: /storage/emulated/0/Download/wftr-scratch is not a directory"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/directory/storage/emulated/0/.FileTransfer/.Trash"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {}
+      }
+    }
+  ]
+}

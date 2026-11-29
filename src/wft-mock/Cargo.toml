@@ -1,0 +1,15 @@
+[package]
+name = "wft-mock"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "In-process simulator of the WiFi File Transfer server, used by wft and wfx-host tests"
+publish = false
+
+[dependencies]
+serde_json.workspace = true
+
+[dev-dependencies]
+reqwest.workspace = true
+serde.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }

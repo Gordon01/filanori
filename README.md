@@ -21,6 +21,7 @@ nix run .#wfx-host -- --help
 
 - [`fast-sync`](src/fast-sync/README.md): CLI for downloading files from a device.
 - [`wft`](src/wft/README.md): WiFi File Transfer protocol client.
+- [`wft-mock`](src/wft-mock/README.md): WiFi File Transfer server simulator, checked against a recorded phone.
 - [`wfx`](src/wfx/README.md): WFX ABI adapters with a safe filesystem trait.
 - [`wfx-host`](src/wfx-host/README.md): Unicode WFX host library and CLI modeled on Double Commander.
 - [`wfx-mock`](src/wfx-mock/README.md): Scripted WFX plugin that records calls for host tests.
