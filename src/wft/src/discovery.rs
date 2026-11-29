@@ -2,15 +2,20 @@ use crate::Error;
 use mdns_sd::{DaemonStatus, ServiceDaemon, ServiceEvent};
 use std::{
     collections::BTreeMap,
+    fmt::Display,
     net::{IpAddr, SocketAddr},
-    time::{Duration, Instant},
+    time::Duration,
 };
-use tokio::task::JoinSet;
-use tracing::debug;
+use tokio::{
+    task::JoinSet,
+    time::{Instant, timeout_at},
+};
+use tracing::{debug, warn};
 
 const SERVICE_TYPE: &str = "_http._tcp.local.";
 const MAX_CANDIDATES: usize = 8;
 const MAX_VERIFICATION_TIME: Duration = Duration::from_millis(500);
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// A WFT server found on the local network, ordered by name, then address.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -29,10 +34,7 @@ pub struct DiscoveredServer {
 /// an IPv4 address, and results are sorted by name.
 pub async fn discover(timeout: Duration) -> Result<Vec<DiscoveredServer>, Error> {
     let verification_timeout = MAX_VERIFICATION_TIME.min(timeout / 2);
-    let browse_deadline = Instant::now() + (timeout - verification_timeout);
-    let candidates = tokio::task::spawn_blocking(move || browse(browse_deadline))
-        .await
-        .map_err(|error| Error::Discovery(error.to_string()))??;
+    let candidates = browse(Instant::now() + (timeout - verification_timeout)).await?;
     verify(candidates, verification_timeout).await
 }
 
@@ -42,84 +44,85 @@ async fn verify(
     timeout: Duration,
 ) -> Result<Vec<DiscoveredServer>, Error> {
     let client = reqwest::Client::builder().timeout(timeout).build()?;
-    let mut verifications = JoinSet::new();
-    for candidate in candidates {
-        let client = client.clone();
-        verifications.spawn(async move {
-            match crate::ping(&client, candidate.address).await {
-                Ok(()) => Some(candidate),
-                Err(error) => {
-                    debug!(address = %candidate.address, %error, "discarding mDNS candidate");
-                    None
-                }
+    let verifications: JoinSet<_> = candidates
+        .into_iter()
+        .map(|candidate| {
+            let client = client.clone();
+            async move {
+                crate::ping(&client, candidate.address)
+                    .await
+                    .inspect_err(|error| {
+                        debug!(address = %candidate.address, %error, "discarding mDNS candidate");
+                    })
+                    .is_ok()
+                    .then_some(candidate)
             }
-        });
-    }
-    let mut servers = Vec::new();
-    while let Some(result) = verifications.join_next().await {
-        servers.extend(result.map_err(|error| Error::Discovery(error.to_string()))?);
-    }
+        })
+        .collect();
+    let mut servers: Vec<_> = verifications
+        .join_all()
+        .await
+        .into_iter()
+        .flatten()
+        .collect();
     // IPv4 addresses sort first, so deduplication keeps one when available.
     servers.sort();
     servers.dedup_by(|server, kept| server.name == kept.name);
     Ok(servers)
 }
 
-fn browse(deadline: Instant) -> Result<Vec<DiscoveredServer>, Error> {
-    let daemon = ServiceDaemon::new().map_err(|error| Error::Discovery(error.to_string()))?;
-    let browse_result = (|| {
-        let receiver = daemon
-            .browse(SERVICE_TYPE)
-            .map_err(|error| Error::Discovery(error.to_string()))?;
-        let mut candidates = BTreeMap::new();
-        loop {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                break;
-            }
-            match receiver.recv_timeout(remaining) {
-                Ok(ServiceEvent::ServiceResolved(service)) => {
-                    let Some(name) = wft_instance_name(service.get_fullname()) else {
-                        continue;
-                    };
-                    for ip in service.get_addresses() {
-                        if usable_address(ip) {
-                            let address = SocketAddr::new(*ip, service.get_port());
-                            if candidates.contains_key(&address)
-                                || candidates.len() < MAX_CANDIDATES
-                            {
-                                candidates.entry(address).or_insert_with(|| name.clone());
-                            }
-                        }
-                    }
+/// Collects WFT candidates until `deadline`, then stops the mDNS daemon.
+async fn browse(deadline: Instant) -> Result<Vec<DiscoveredServer>, Error> {
+    let daemon = ServiceDaemon::new().map_err(discovery_error)?;
+    let candidates = collect_candidates(&daemon, deadline).await;
+    shutdown(&daemon).await;
+    candidates
+}
+
+async fn collect_candidates(
+    daemon: &ServiceDaemon,
+    deadline: Instant,
+) -> Result<Vec<DiscoveredServer>, Error> {
+    let receiver = daemon.browse(SERVICE_TYPE).map_err(discovery_error)?;
+    let mut candidates = BTreeMap::new();
+    while let Ok(event) = timeout_at(deadline, receiver.recv_async()).await {
+        let ServiceEvent::ServiceResolved(service) = event.map_err(discovery_error)? else {
+            continue;
+        };
+        let Some(name) = wft_instance_name(service.get_fullname()) else {
+            continue;
+        };
+        for ip in service.get_addresses() {
+            if usable_address(ip) {
+                let address = SocketAddr::new(*ip, service.get_port());
+                if candidates.contains_key(&address) || candidates.len() < MAX_CANDIDATES {
+                    candidates.entry(address).or_insert_with(|| name.clone());
                 }
-                Ok(_) => {}
-                Err(_error) if Instant::now() >= deadline => break,
-                Err(error) => return Err(Error::Discovery(error.to_string())),
             }
         }
-        Ok(candidates
-            .into_iter()
-            .map(|(address, name)| DiscoveredServer { address, name })
-            .collect())
-    })();
-
-    let shutdown_result = daemon
-        .shutdown()
-        .map_err(|error| Error::Discovery(error.to_string()))
-        .and_then(|receiver| {
-            receiver
-                .recv_timeout(Duration::from_secs(1))
-                .map_err(|error| Error::Discovery(error.to_string()))
-        });
-    match (browse_result, shutdown_result) {
-        (Err(error), _) => Err(error),
-        (Ok(_), Err(error)) => Err(error),
-        (Ok(servers), Ok(DaemonStatus::Shutdown)) => Ok(servers),
-        (Ok(_), Ok(status)) => Err(Error::Discovery(format!(
-            "mDNS daemon stopped with unexpected status {status:?}"
-        ))),
     }
+    Ok(candidates
+        .into_iter()
+        .map(|(address, name)| DiscoveredServer { name, address })
+        .collect())
+}
+
+/// Stops the daemon; failures are logged because candidates are already collected.
+async fn shutdown(daemon: &ServiceDaemon) {
+    let status = match daemon.shutdown() {
+        Ok(receiver) => tokio::time::timeout(SHUTDOWN_TIMEOUT, receiver.recv_async()).await,
+        Err(error) => {
+            warn!(%error, "failed to stop mDNS daemon");
+            return;
+        }
+    };
+    if !matches!(status, Ok(Ok(DaemonStatus::Shutdown))) {
+        warn!(?status, "mDNS daemon did not confirm shutdown");
+    }
+}
+
+fn discovery_error(error: impl Display) -> Error {
+    Error::Discovery(error.to_string())
 }
 
 fn wft_instance_name(fullname: &str) -> Option<String> {
