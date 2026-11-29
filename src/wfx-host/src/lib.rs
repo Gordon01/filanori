@@ -1,16 +1,40 @@
-//! Minimal [Double Commander](https://github.com/doublecmd/doublecmd) WFX host.
+//! A WFX plugin host that reproduces Double Commander's calling conventions.
 //!
-//! Loads a plugin and replays DC's call sequences (`uwfxmodule.pas`,
-//! `uwfxpluginfilesource.pas`, `uwfxpluginutil.pas`) on Unix, using the
-//! [`wfx::abi`] definitions. Output buffers are guarded; overruns panic.
+//! The host loads Unicode WFX plugins ([`Host::open`]) and drives them through
+//! DC's operations — listing, transfers, deletion, property changes, and
+//! execution — with the same call order, arguments, and buffer sizes, so call
+//! traces can be compared with recorded DC behavior. User interaction goes
+//! through a [`Frontend`]. See `spec/double-commander-wfx.md` for the requirements.
 //!
-//! `unsafe` is confined to the FFI boundary: resolving exports, calling them,
-//! and reading the packed structs they fill.
+//! ```no_run
+//! use std::sync::Arc;
+//! use wfx_host::{Config, Host, Unattended};
+//!
+//! let host = Host::new(Config::default(), Arc::new(Unattended));
+//! // SAFETY: the library is a trusted WFX plugin.
+//! let source = unsafe { host.open("plugin.wfx".as_ref()) }?;
+//! for file in source.list("/")? {
+//!     println!("{}", file.name);
+//! }
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
 
-mod abi;
 mod buffer;
+mod callbacks;
 mod error;
-mod plugin;
+mod file;
+mod frontend;
+mod host;
+mod module;
+mod ops;
+mod transfer;
 
-pub use error::LoadError;
-pub use plugin::{Entry, Found, Handle, OnExists, Plugin};
+pub use error::{LoadError, OpError};
+pub use file::File;
+pub use frontend::{
+    Decision, ErrorAction, Event, Flow, Frontend, Request, ScriptedFrontend, Unattended,
+};
+pub use host::{Capabilities, Config, Connection, FileSource, Host, Properties};
+pub use module::{FindHandle, Icon, Module, WFX_ERROR, WFX_NOTSUPPORTED, WFX_SUCCESS};
+pub use ops::{Attributes, Execution, Files, NewProperties, Statistics};
+pub use transfer::{Exists, TransferOptions, local_file};

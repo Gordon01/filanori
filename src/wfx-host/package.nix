@@ -12,14 +12,14 @@
           "-p"
           "wfx-host"
         ];
-        # Tests build and load wfx-fixture and fs_plugin via nested cargo.
+        # Tests build and load wfx-mock and fs_plugin via nested cargo.
         cargoTestFlags = [
           "-p"
           "wfx-host"
         ];
 
         meta = {
-          description = "Minimal Double Commander WFX host for testing plugin ABI";
+          description = "Double Commander-compatible WFX host library and CLI";
           mainProgram = "wfx-host";
           platforms = pkgs.lib.platforms.unix;
         };

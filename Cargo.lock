@@ -1982,21 +1982,24 @@ dependencies = [
 ]
 
 [[package]]
-name = "wfx-fixture"
-version = "0.0.3"
-dependencies = [
- "wfx",
-]
-
-[[package]]
 name = "wfx-host"
 version = "0.0.3"
 dependencies = [
+ "anyhow",
  "clap",
  "libloading",
  "serde_json",
  "wfx",
  "widestring",
+]
+
+[[package]]
+name = "wfx-mock"
+version = "0.0.3"
+dependencies = [
+ "serde",
+ "serde_json",
+ "wfx",
 ]
 
 [[package]]

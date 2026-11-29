@@ -1,52 +1,63 @@
-//! Offline ABI tests for the real TotalDroid `fs_plugin`.
+//! Offline tests for the real TotalDroid `fs_plugin` through the DC host.
 
 mod common;
 
 use std::env;
 use std::path::Path;
-use std::sync::Once;
+use std::sync::{Arc, Once};
 
-use wfx::abi::{FS_FILE_NOTFOUND, MAX_PATH};
-use wfx_host::Plugin;
+use wfx::abi::FS_FILE_NOTFOUND;
+use wfx_host::{Config, File, FileSource, Host, Unattended};
 
-fn plugin() -> Plugin {
+fn open() -> FileSource {
     static HOME: Once = Once::new();
     // The plugin logs under $HOME, which is unwritable in the Nix sandbox.
     // SAFETY: set once, before the plugin (or any other thread here) reads the environment.
     HOME.call_once(|| unsafe { env::set_var("HOME", common::temp_dir("home")) });
-    let plugin = common::load("fs_plugin");
-    assert_eq!(plugin.init(0), 0, "FsInitW");
-    plugin
+    let config = Config {
+        ini_path: common::temp_dir("ini").join("wfx.ini"),
+        ..Config::default()
+    };
+    let host = Host::new(config, Arc::new(Unattended));
+    // SAFETY: the workspace plugin implements the WFX ABI.
+    unsafe { host.open(common::path("fs_plugin")) }.expect("plugin loads")
 }
 
 #[test]
 fn root_name() {
-    assert_eq!(plugin().root_name(MAX_PATH).as_deref(), Some("TotalDroid"));
+    assert_eq!(open().root(), "TotalDroid");
 }
 
 #[test]
 fn root_lists_demo_device() {
-    let entries = plugin().list("/").unwrap();
-    assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].name, "192.168.1.9");
-    assert!(entries[0].is_directory());
+    let files = open().list("/").unwrap();
+    let names: Vec<&str> = files.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["..", "192.168.1.9"]);
+    assert!(files[1].is_directory());
 }
 
 #[test]
 fn invalid_or_unreachable_paths_fail() {
-    let plugin = plugin();
-    assert_eq!(plugin.list("nope"), None);
-    assert_eq!(plugin.list("/127.0.0.1:1"), None);
-    assert_eq!(plugin.close_invalid(), 0);
+    let source = open();
+    assert!(source.module().find_first("nope").is_none());
+    assert!(source.module().find_first("/127.0.0.1:1").is_none());
+    assert!(!source.exists("/127.0.0.1:1", true, false));
 }
 
 #[test]
 fn invalid_downloads_are_not_found() {
-    let plugin = plugin();
+    let source = open();
     let local = Path::new(env!("CARGO_TARGET_TMPDIR")).join("unused");
-    assert_eq!(plugin.get_file("/", &local, 0), FS_FILE_NOTFOUND);
+    let local = local.to_str().unwrap();
+    let mut info = File::regular("/", "x", 0).remote_info();
     assert_eq!(
-        plugin.get_file("/192.168.1.9/", &local, 0),
+        source.module().get_file("/", local, 0, &mut info),
+        FS_FILE_NOTFOUND
+    );
+    assert_eq!(
+        source
+            .module()
+            .get_file("/192.168.1.9/", local, 0, &mut info),
         FS_FILE_NOTFOUND
     );
 }

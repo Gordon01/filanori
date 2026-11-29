@@ -1,4 +1,6 @@
-//! Builds a workspace plugin for an integration test binary.
+//! Builds workspace plugins for integration test binaries.
+
+#![allow(dead_code)]
 
 use std::fs;
 use std::path::PathBuf;
@@ -6,16 +8,8 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use serde_json::Value;
-use wfx_host::Plugin;
 
-/// Builds `package` once per test binary (one package per binary) and loads its cdylib.
-///
-pub fn load(package: &str) -> Plugin {
-    // SAFETY: workspace plugins are built here and export the ABI signatures.
-    unsafe { Plugin::load(path(package)) }.expect("plugin loads")
-}
-
-/// Builds the plugin once and returns its library path.
+/// Builds `package` once per test binary (one package per binary) and returns its cdylib.
 pub fn path(package: &str) -> &'static PathBuf {
     static PATH: OnceLock<PathBuf> = OnceLock::new();
     PATH.get_or_init(|| build(package))

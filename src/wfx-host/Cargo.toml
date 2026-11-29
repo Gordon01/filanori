@@ -3,10 +3,11 @@ name = "wfx-host"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Minimal Double Commander WFX host for testing plugin ABI"
+description = "Double Commander-compatible WFX host library and CLI"
 publish = false
 
 [dependencies]
+anyhow.workspace = true
 clap.workspace = true
 libloading.workspace = true
 widestring.workspace = true

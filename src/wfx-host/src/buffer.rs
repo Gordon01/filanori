@@ -1,25 +1,33 @@
-//! Guard-byte checks around every buffer handed to the plugin.
-
-use crate::plugin::Entry;
-use wfx::abi::FindData;
+//! Guard-unit checks around every buffer handed to the plugin.
 
 const GUARD: usize = 64;
-const POISON: u8 = 0xa5;
 
-/// Runs `call` on a poisoned, guarded buffer of `len` bytes and returns its contents.
+/// Runs `call` on a poisoned, guarded buffer of `len` units starting with `init`.
 ///
 /// # Panics
-/// If the callee writes outside the buffer.
-pub(crate) fn guarded(len: usize, call: impl FnOnce(*mut u8)) -> Vec<u8> {
-    let mut buffer = vec![POISON; GUARD + len + GUARD];
+/// If the callee writes outside the buffer or `init` exceeds `len`.
+pub(crate) fn guarded<T: Copy + Eq>(
+    len: usize,
+    poison: T,
+    init: &[T],
+    call: impl FnOnce(*mut T),
+) -> Vec<T> {
+    let mut buffer = vec![poison; GUARD + len + GUARD];
+    buffer[GUARD..GUARD + init.len()].copy_from_slice(init);
     call(buffer[GUARD..].as_mut_ptr());
     let (before, rest) = buffer.split_at(GUARD);
     let (value, after) = rest.split_at(len);
     assert!(
-        before.iter().chain(after).all(|&b| b == POISON),
-        "plugin wrote outside a {len}-byte buffer"
+        before.iter().chain(after).all(|&unit| unit == poison),
+        "plugin wrote outside a {len}-unit buffer"
     );
     value.to_vec()
+}
+
+/// A guarded UTF-16 buffer of `len` units holding NUL-terminated `init`.
+pub(crate) fn guarded_wide(len: usize, init: &str, call: impl FnOnce(*mut u16)) -> Vec<u16> {
+    let init: Vec<u16> = init.encode_utf16().chain([0]).collect();
+    guarded(len, 0xa5a5, &init, call)
 }
 
 /// Returns units before the first NUL.
@@ -34,21 +42,29 @@ pub(crate) fn until_nul<C: Copy + Default + Eq>(units: &[C]) -> &[C] {
     &units[..len]
 }
 
-/// Lets the plugin fill a guarded UTF-16 `FindData`; decodes it on success.
-pub(crate) fn read_find_data(call: impl FnOnce(*mut FindData) -> bool) -> Option<Entry> {
-    let len = size_of::<FindData>();
-    let mut found = false;
-    let bytes = guarded(len, |ptr| found = call(ptr.cast()));
-    if !found {
-        return None;
+/// Decodes a NUL-terminated UTF-16 buffer.
+pub(crate) fn decode(units: &[u16]) -> String {
+    String::from_utf16_lossy(until_nul(units))
+}
+
+/// NUL-terminated UTF-16 for a host string.
+///
+/// # Panics
+/// If `value` contains NUL.
+pub(crate) fn wide(value: &str) -> widestring::U16CString {
+    widestring::U16CString::from_str(value).expect("NUL in string")
+}
+
+/// Free Pascal `StrPLCopyW(dst, value, max_len)`: copies up to `max_len` units, then NUL.
+///
+/// # Safety
+/// `dst` must be writable for `max_len + 1` units.
+pub(crate) unsafe fn str_pl_copy(dst: *mut u16, value: &str, max_len: i32) {
+    let max = usize::try_from(max_len).unwrap_or(0);
+    let units: Vec<u16> = value.encode_utf16().take(max).collect();
+    // SAFETY: forwarded to the caller.
+    unsafe {
+        dst.copy_from_nonoverlapping(units.as_ptr(), units.len());
+        dst.add(units.len()).write(0);
     }
-    // SAFETY: `bytes` holds `len` bytes and `FindData` is packed plain data.
-    let data = unsafe { bytes.as_ptr().cast::<FindData>().read_unaligned() };
-    let name = data.file_name;
-    Some(Entry {
-        name: String::from_utf16_lossy(until_nul(&name)),
-        attributes: data.attributes,
-        size: (u64::from(data.size_high) << 32) | u64::from(data.size_low),
-        last_write: data.times[2],
-    })
 }
