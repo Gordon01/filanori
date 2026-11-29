@@ -92,13 +92,17 @@ async fn collect_candidates(
         let Some(name) = wft_instance_name(service.get_fullname()) else {
             continue;
         };
-        for ip in service.get_addresses() {
-            if usable_address(ip) {
-                let address = SocketAddr::new(*ip, service.get_port());
-                if candidates.contains_key(&address) || candidates.len() < MAX_CANDIDATES {
-                    candidates.entry(address).or_insert_with(|| name.clone());
-                }
+        for ip in service
+            .get_addresses()
+            .iter()
+            .copied()
+            .filter(usable_address)
+        {
+            if candidates.len() == MAX_CANDIDATES {
+                break;
             }
+            let address = SocketAddr::new(ip, service.get_port());
+            candidates.entry(address).or_insert_with(|| name.clone());
         }
     }
     Ok(candidates
@@ -125,33 +129,23 @@ fn discovery_error(error: impl Display) -> Error {
     Error::Discovery(error.to_string())
 }
 
+/// Returns the app name from an `http:<name>` instance if it is a safe path component.
 fn wft_instance_name(fullname: &str) -> Option<String> {
-    let (instance, service) = fullname.split_once("._http._tcp.local.")?;
-    if !service.is_empty() || !instance.to_ascii_lowercase().starts_with("http:") {
-        return None;
-    }
-    let name = instance.get(5..)?.trim();
-    if name.is_empty()
-        || matches!(name, "." | "..")
-        || name
-            .chars()
-            .any(|character| character == '/' || character == '\\' || character.is_control())
-    {
-        return None;
-    }
-    Some(name.to_owned())
+    let instance = fullname.strip_suffix(SERVICE_TYPE)?.strip_suffix('.')?;
+    let (prefix, name) = instance.split_at_checked(5)?;
+    let name = name.trim();
+    let valid = prefix.eq_ignore_ascii_case("http:")
+        && !matches!(name, "" | "." | "..")
+        && !name.contains(['/', '\\'])
+        && !name.contains(char::is_control);
+    valid.then(|| name.to_owned())
 }
 
+/// Rejects addresses that cannot be connected to without an interface scope.
 fn usable_address(ip: &IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(address) => !address.is_unspecified() && !address.is_multicast(),
-        IpAddr::V6(address) => {
-            !address.is_unspecified()
-                && !address.is_multicast()
-                && !address.is_loopback()
-                && !address.is_unicast_link_local()
-        }
-    }
+    !ip.is_unspecified()
+        && !ip.is_multicast()
+        && !matches!(ip, IpAddr::V6(address) if address.is_unicast_link_local())
 }
 
 #[cfg(test)]
@@ -209,6 +203,10 @@ mod tests {
             wft_instance_name("http:filetransfer56._http._tcp.local."),
             Some("filetransfer56".into())
         );
+        assert_eq!(
+            wft_instance_name("HTTP: Phone ._http._tcp.local."),
+            Some("Phone".into())
+        );
         assert_eq!(wft_instance_name("other._http._tcp.local."), None);
         assert_eq!(wft_instance_name("http:._http._tcp.local."), None);
         assert_eq!(
@@ -218,9 +216,11 @@ mod tests {
     }
 
     #[test]
-    fn filters_unusable_ipv6_addresses() {
-        assert!(!usable_address(&IpAddr::V6(Ipv6Addr::LOCALHOST)));
-        assert!(!usable_address(&IpAddr::V6("fe80::1".parse().unwrap())));
-        assert!(usable_address(&IpAddr::V4(Ipv4Addr::LOCALHOST)));
+    fn filters_unusable_addresses() {
+        assert!(usable_address(&Ipv4Addr::LOCALHOST.into()));
+        assert!(usable_address(&Ipv6Addr::LOCALHOST.into()));
+        assert!(!usable_address(&"fe80::1".parse().unwrap()));
+        assert!(!usable_address(&Ipv6Addr::UNSPECIFIED.into()));
+        assert!(!usable_address(&"224.0.0.251".parse().unwrap()));
     }
 }
