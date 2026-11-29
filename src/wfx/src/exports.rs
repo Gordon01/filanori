@@ -2,11 +2,18 @@
 
 /// Generates Unicode WFX exports for a [`FileSystem`](crate::FileSystem).
 ///
-/// `export!(backend)` preserves the six read-only exports. `export!(backend, full)`
-/// additionally exposes optional operations, callbacks, and call observation.
+/// `export!(backend)` preserves the six read-only exports.
+/// `export!(backend, status)` also exposes only `FsStatusInfoW`.
+/// `export!(backend, full)` additionally exposes optional operations, callbacks,
+/// and call observation.
 /// Unsupported trait methods return explicit errors, not success stubs.
 /// Hosts may infer capabilities from optional exports even when a backend
 /// returns unsupported; use the read-only form for read-only backends.
+///
+/// Append `finalize = cleanup` to any form to export Double Commander's
+/// `ExtensionFinalize` hook. Each host invocation calls the `fn()` once;
+/// hosts may not call it. The function must not panic and is responsible for
+/// stopping any background work before returning.
 ///
 /// The backend expression is evaluated on each call. Use a lightweight adapter or
 /// shared place expression; construction must not initialize resources.
@@ -28,7 +35,8 @@
 ///     fn list(&self, _: &str) -> Result<Vec<Entry>, FileError> { Ok(vec![]) }
 ///     fn get(&self, _: &str, _: &Path, _: bool) -> Result<(), FileError> { Err(FileError::Read) }
 /// }
-/// wfx::export!(Backend);
+/// fn cleanup() {}
+/// wfx::export!(Backend, status, finalize = cleanup);
 /// ```
 #[macro_export]
 macro_rules! export {
@@ -75,6 +83,31 @@ macro_rules! export {
         const _: $crate::abi::FsSetCryptCallbackW = FsSetCryptCallbackW;
         const _: $crate::abi::FsGetBackgroundFlags = FsGetBackgroundFlags;
         const _: $crate::abi::FsLinksToLocalFiles = FsLinksToLocalFiles;
+    };
+    ($backend:expr, status) => {
+        $crate::export!($backend);
+        $crate::__wfx_export!($backend, FsStatusInfoW, status, (path: *const u16, start_end: i32, operation: i32), ());
+    };
+    ($backend:expr, finalize = $finalize:path) => {
+        $crate::export!($backend);
+        $crate::__wfx_finalize_export!($finalize);
+    };
+    ($backend:expr, $profile:ident, finalize = $finalize:path) => {
+        $crate::export!($backend, $profile);
+        $crate::__wfx_finalize_export!($finalize);
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __wfx_finalize_export {
+    ($finalize:path) => {
+        #[unsafe(no_mangle)]
+        pub extern "C" fn ExtensionFinalize() {
+            $finalize();
+        }
+        const _: fn() = $finalize;
+        const _: extern "C" fn() = ExtensionFinalize;
     };
 }
 

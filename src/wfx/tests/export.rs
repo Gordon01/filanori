@@ -15,6 +15,7 @@ use wfx::{Entry, Execution, FileError, FileSystem, HostCallbacks, Metadata, Tran
 
 const HELLO: &[u8] = b"hello";
 static GUARDED_DOWNLOADS: AtomicUsize = AtomicUsize::new(0);
+static FINALIZE_CALLS: AtomicUsize = AtomicUsize::new(0);
 
 fn long_path() -> String {
     format!("/{}", "x".repeat(1022))
@@ -109,7 +110,11 @@ impl FileSystem for Fixture {
     }
 }
 
-wfx::export!(Fixture, full);
+fn finalize() {
+    FINALIZE_CALLS.fetch_add(1, Ordering::SeqCst);
+}
+
+wfx::export!(Fixture, full, finalize = finalize);
 
 struct Listing(Option<NonNull<std::ffi::c_void>>);
 
@@ -210,6 +215,12 @@ impl Drop for TempDir {
 #[test]
 fn init_succeeds() {
     assert_eq!(FsInitW(0, None, None, None), 0);
+}
+
+#[test]
+fn full_export_forwards_finalization() {
+    ExtensionFinalize();
+    assert_eq!(FINALIZE_CALLS.load(Ordering::SeqCst), 1);
 }
 
 #[test]
