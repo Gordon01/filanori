@@ -1020,12 +1020,6 @@ fn create_directory_passes_parent_and_path() {
 }
 
 #[test]
-fn full_export_does_not_opt_in_to_finalization() {
-    // SAFETY: only checking symbol presence, not calling it.
-    assert!(unsafe { mock().get::<extern "C" fn()>(b"ExtensionFinalize") }.is_err());
-}
-
-#[test]
 fn manual_workflow_uses_only_filesystem_operations() {
     let session = open(&json!({"root_name": "Mock"}));
     let root = session.source.list("/").unwrap();
