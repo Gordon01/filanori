@@ -53,7 +53,7 @@ macro_rules! export {
         const _: $crate::abi::FsInitW = FsInitW;
     };
     ($backend:expr, full) => {
-        $crate::export!($backend);
+        $crate::export!($backend, status);
         $crate::__wfx_export!($backend, FsPutFileW, put, (local: *const u16, remote: *const u16, flags: i32), i32);
         $crate::__wfx_export!($backend, FsRenMovFileW, rename, (old: *const u16, new: *const u16, is_move: i32, overwrite: i32, info: *mut $crate::abi::RemoteInfo), i32);
         $crate::__wfx_path_export!($backend, FsMkDirW, Mkdir);
@@ -70,7 +70,6 @@ macro_rules! export {
         const _: $crate::abi::FsExecuteFileW = FsExecuteFileW;
         $crate::__wfx_export!($backend, FsGetLocalNameW, local_name, (remote: *mut u16, max_len: i32), i32);
         $crate::__wfx_export!($backend, FsSetDefaultParams, default_params, (params: *mut $crate::abi::DefaultParams), ());
-        $crate::__wfx_export!($backend, FsStatusInfoW, status, (path: *const u16, start_end: i32, operation: i32), ());
         $crate::__wfx_export!($backend, FsExtractCustomIconW, icon, (remote: *mut u16, flags: i32, icon: *mut $crate::abi::WfxIcon), i32);
         #[unsafe(no_mangle)]
         pub extern "C" fn FsSetCryptCallbackW(proc: $crate::abi::CryptProc, nr: i32, flags: i32) {
