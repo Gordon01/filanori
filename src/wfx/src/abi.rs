@@ -357,7 +357,7 @@ impl Default for FindData {
 }
 
 impl FindData {
-    /// Encodes an [`Entry`]; the write time is [`FileTime::UNKNOWN`].
+    /// Encodes an [`Entry`], including backend-supplied metadata.
     #[doc(hidden)]
     #[must_use]
     pub fn new(entry: &Entry) -> Self {
@@ -366,10 +366,11 @@ impl FindData {
             false => (FILE_ATTRIBUTE_NORMAL, entry.size),
         };
         let mut data = Self {
-            attributes,
+            attributes: entry.metadata.attributes.unwrap_or(attributes),
+            times: entry.metadata.times,
+            reserved: [entry.metadata.reserved0, 0],
             ..Self::default()
         };
-        data.times[2] = FileTime::UNKNOWN;
         data.set_size(size);
         data.set_name(&entry.name);
         data

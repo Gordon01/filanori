@@ -1,4 +1,4 @@
-//! Read-only [WFX](https://ghisler.github.io/WFX-SDK/contents.htm) plugin support.
+//! [WFX](https://ghisler.github.io/WFX-SDK/contents.htm) plugin support.
 //!
 //! Implement [`FileSystem`] and invoke [`export!`] to generate the C exports.
 //! Operations use UTF-16 `W` exports; there is no ANSI fallback.
@@ -7,7 +7,13 @@
 
 mod filesystem;
 pub use filesystem::FileSystem;
-pub use filesystem::{Entry, FileError};
+pub use filesystem::{Entry, Execution, FileError, Metadata, TransferOptions};
+mod callbacks;
+pub use callbacks::{Answer, CryptCallback, HostCallbacks};
+mod call;
+pub use call::{Argument, Call};
+#[doc(hidden)]
+pub mod adapter;
 
 pub mod abi;
 

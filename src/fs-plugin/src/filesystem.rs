@@ -34,6 +34,8 @@ pub enum Error {
     Write(io::Error),
     /// Plugin setup, synchronization, or device connection failed.
     Plugin(String),
+    /// A shared WFX operation status.
+    Operation(wfx::FileError),
 }
 
 impl fmt::Display for Error {
@@ -44,6 +46,7 @@ impl fmt::Display for Error {
             Self::Read(error) => error.fmt(f),
             Self::Write(error) => error.fmt(f),
             Self::Plugin(error) => f.write_str(error),
+            Self::Operation(error) => error.fmt(f),
         }
     }
 }
@@ -101,6 +104,7 @@ impl Plugin {
                     name: device_name(&address),
                     is_directory: true,
                     size: 0,
+                    metadata: wfx::Metadata::default(),
                 }])
             }
 
@@ -243,6 +247,7 @@ impl Plugin {
                 name: entry.name,
                 is_directory,
                 size: entry.size,
+                metadata: wfx::Metadata::default(),
             })
             .collect();
         info!(%address, count = entries.len(), "listed WFT directory");

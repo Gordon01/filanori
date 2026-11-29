@@ -42,7 +42,14 @@ impl From<Error> for FileError {
             Error::NotFound => Self::NotFound,
             Error::Exists => Self::Exists,
             Error::Write(_) => Self::Write,
+            Error::Operation(error) => error,
             _ => Self::Read,
         }
+    }
+}
+
+impl From<FileError> for Error {
+    fn from(error: FileError) -> Self {
+        Self::Operation(error)
     }
 }

@@ -60,14 +60,15 @@ pub unsafe fn find_close(handle: *mut c_void) -> i32 {
 /// # Safety
 /// Nonnull `root_name` must be writable for `max_len` bytes when positive.
 #[doc(hidden)]
-pub unsafe fn get_def_root_name<B: FileSystem>(_backend: &B, root_name: *mut c_char, max_len: i32) {
+pub unsafe fn get_def_root_name<B: FileSystem>(backend: &B, root_name: *mut c_char, max_len: i32) {
     let Ok(max_len @ 1..) = usize::try_from(max_len) else {
         return;
     };
     if root_name.is_null() {
         return;
     }
-    let name = B::ROOT_NAME.as_bytes();
+    let name = backend.root_name();
+    let name = name.as_bytes();
     let len = name.len().min(max_len - 1);
     unsafe {
         root_name.copy_from_nonoverlapping(name.as_ptr().cast(), len);

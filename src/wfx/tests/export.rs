@@ -11,7 +11,7 @@ use wfx::abi::{
     FS_FILE_EXISTS, FS_FILE_NOTFOUND, FS_FILE_NOTSUPPORTED, FS_FILE_OK, FileTime, FindData,
     INVALID_HANDLE_VALUE, MAX_PATH, to_wide,
 };
-use wfx::{Entry, FileError, FileSystem};
+use wfx::{Entry, Execution, FileError, FileSystem, HostCallbacks, Metadata, TransferOptions};
 
 const HELLO: &[u8] = b"hello";
 static GUARDED_DOWNLOADS: AtomicUsize = AtomicUsize::new(0);
@@ -42,6 +42,16 @@ impl FileSystem for Fixture {
             ]),
             "/sub" | "/sub/" => Ok(vec![Entry::file("nested.txt", 0)]),
             "/empty" | "/empty/" => Ok(vec![]),
+            "/metadata" => Ok(vec![Entry {
+                name: "metadata.txt".into(),
+                is_directory: false,
+                size: 17,
+                metadata: Metadata {
+                    attributes: Some(0x8000_0001),
+                    times: [FileTime::from(1), FileTime::from(2), FileTime::from(3)],
+                    reserved0: 0o100_644,
+                },
+            }]),
             path if path == long_path() => Ok(vec![Entry::file("long-path.txt", 0)]),
             _ => Err(FileError::NotFound),
         }
@@ -67,9 +77,39 @@ impl FileSystem for Fixture {
                 _ => FileError::Write,
             })
     }
+    fn put(&self, local: &Path, remote: &str, options: TransferOptions) -> Result<(), FileError> {
+        if options.resume || options.move_file {
+            return Err(FileError::Unsupported);
+        }
+        let bytes = fs::read(local).map_err(|_| FileError::Read)?;
+        OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .create_new(!options.overwrite)
+            .open(remote)
+            .and_then(|mut file| file.write_all(&bytes))
+            .map_err(|error| match error.kind() {
+                ErrorKind::AlreadyExists => FileError::Exists,
+                _ => FileError::Write,
+            })
+    }
+    fn execute(&self, _: &str, verb: &str) -> Result<Execution, FileError> {
+        if verb == "open" {
+            Ok(Execution::Symlink("/sub/target-😀.txt".into()))
+        } else {
+            Err(FileError::Unsupported)
+        }
+    }
+    fn init_with_callbacks(&self, callbacks: HostCallbacks) -> Result<(), FileError> {
+        callbacks.progress(Some("/source"), None, 50);
+        callbacks.log(3, "fixture");
+        callbacks.request(1, Some("title"), None, Some("initial"), 4);
+        self.init()
+    }
 }
 
-wfx::export!(Fixture);
+wfx::export!(Fixture, full);
 
 struct Listing(Option<NonNull<std::ffi::c_void>>);
 
@@ -257,6 +297,7 @@ fn unsupported_download_flags_do_not_modify_destinations() {
     let existing = dir.0.join("existing.txt");
     let missing = dir.0.join("missing.txt");
     for flags in [
+        8,
         FS_COPYFLAGS_RESUME,
         FS_COPYFLAGS_MOVE,
         FS_COPYFLAGS_RESUME | FS_COPYFLAGS_OVERWRITE,
@@ -281,4 +322,112 @@ fn unknown_write_time_uses_sentinel() {
         times,
         [FileTime::default(), FileTime::default(), FileTime::UNKNOWN]
     );
+}
+
+#[test]
+fn backend_metadata_survives_shared_enumeration() {
+    let entries = list("/metadata").unwrap();
+    assert_eq!({ entries[0].attributes }, 0x8000_0001);
+    assert_eq!(
+        { entries[0].times },
+        [FileTime::from(1), FileTime::from(2), FileTime::from(3)]
+    );
+    assert_eq!({ entries[0].reserved }, [0o100_644, 0]);
+    assert_eq!(entries[0].size(), 17);
+}
+
+#[test]
+fn optional_exports_forward_uploads_and_execution_and_reject_defaults() {
+    let dir = TempDir::new();
+    let source = dir.0.join("upload.txt");
+    let target = dir.0.join("remote.txt");
+    fs::write(&source, "payload").unwrap();
+    let (source, remote) = (
+        to_wide(source.to_str().unwrap()),
+        to_wide(target.to_str().unwrap()),
+    );
+    // SAFETY: valid NUL-terminated local and remote paths.
+    unsafe {
+        assert_eq!(FsPutFileW(source.as_ptr(), remote.as_ptr(), 0), FS_FILE_OK);
+        assert_eq!(
+            FsPutFileW(source.as_ptr(), remote.as_ptr(), 0),
+            FS_FILE_EXISTS
+        );
+        assert_eq!(
+            FsPutFileW(source.as_ptr(), remote.as_ptr(), FS_COPYFLAGS_OVERWRITE),
+            FS_FILE_OK
+        );
+        assert_eq!(
+            FsPutFileW(source.as_ptr(), remote.as_ptr(), FS_COPYFLAGS_RESUME),
+            FS_FILE_NOTSUPPORTED
+        );
+        assert_eq!(FsMkDirW(to_wide("/unsupported").as_ptr()), 0);
+    }
+    assert_eq!(fs::read_to_string(&target).unwrap(), "payload");
+    let mut path = to_wide("/link");
+    path.resize(MAX_PATH, 0);
+    // SAFETY: writable MAX_PATH buffer and NUL-terminated verb.
+    assert_eq!(
+        unsafe { FsExecuteFileW(ptr::null_mut(), path.as_mut_ptr(), to_wide("open").as_ptr()) },
+        wfx::abi::FS_EXEC_SYMLINK
+    );
+    // SAFETY: the returned path is NUL-terminated within MAX_PATH.
+    assert_eq!(
+        unsafe { wfx::abi::read_wide(path.as_ptr()) }.as_deref(),
+        Some("/sub/target-😀.txt")
+    );
+}
+
+#[test]
+fn safe_callbacks_preserve_nullable_buffers_and_plugin_number() {
+    static CALLED: AtomicUsize = AtomicUsize::new(0);
+    unsafe extern "C" fn progress(
+        nr: i32,
+        source: *mut u16,
+        target: *mut u16,
+        percent: i32,
+    ) -> i32 {
+        assert_eq!((nr, percent), (23, 50));
+        assert!(target.is_null());
+        // SAFETY: the shared callback wrapper supplies a NUL-terminated source.
+        assert_eq!(
+            unsafe { wfx::abi::read_wide(source) }.as_deref(),
+            Some("/source")
+        );
+        CALLED.fetch_or(1, Ordering::Relaxed);
+        0
+    }
+    unsafe extern "C" fn log(nr: i32, kind: i32, text: *mut u16) {
+        assert_eq!((nr, kind), (23, 3));
+        // SAFETY: the wrapper supplies a NUL-terminated message.
+        assert_eq!(
+            unsafe { wfx::abi::read_wide(text) }.as_deref(),
+            Some("fixture")
+        );
+        CALLED.fetch_or(2, Ordering::Relaxed);
+    }
+    unsafe extern "C" fn request(
+        nr: i32,
+        kind: i32,
+        title: *mut u16,
+        text: *mut u16,
+        returned: *mut u16,
+        max_len: i32,
+    ) -> i32 {
+        assert_eq!((nr, kind, max_len), (23, 1, 4));
+        assert!(text.is_null());
+        // SAFETY: the wrapper supplies bounded, NUL-terminated buffers.
+        assert_eq!(
+            unsafe { wfx::abi::read_wide(title) }.as_deref(),
+            Some("title")
+        );
+        assert_eq!(
+            unsafe { wfx::abi::read_wide(returned) }.as_deref(),
+            Some("init")
+        );
+        CALLED.fetch_or(4, Ordering::Relaxed);
+        1
+    }
+    assert_eq!(FsInitW(23, Some(progress), Some(log), Some(request)), 0);
+    assert_eq!(CALLED.load(Ordering::Relaxed), 7);
 }
