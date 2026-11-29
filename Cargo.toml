@@ -13,16 +13,20 @@ clap = { version = "4", features = ["derive"] }
 indicatif = "0.18.6"
 libloading = "0.9"
 tokio = "1"
+tokio-util = "0.7"
 tracing = "0.1"
 tracing-subscriber = "0.3"
 wft = { path = "src/wft" }
 wfx = { path = "src/wfx" }
+bytes = "1"
 readable = "0.16"
 mdns-sd = "0.22"
 reqwest = { version = "0.13", default-features = false, features = [
   "charset",
   "http2",
+  "multipart",
   "rustls",
+  "stream",
 ] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

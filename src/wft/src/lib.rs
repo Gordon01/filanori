@@ -6,9 +6,18 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod copy;
 mod directory;
+mod download;
+mod info;
+mod ops;
+mod path;
 mod storage;
-pub use directory::{Directory, Entry};
+mod upload;
+pub use directory::{Directory, Entry, EntryKind, Stat};
+pub use download::Download;
+pub use info::{AppInfo, SpeedTest, StorageFlags, TrashPaths, WifiStatus};
+pub use ops::Overwrite;
 pub use storage::{ContentGroup, StorageRoot, Storages};
 
 use readable::byte::Byte;
@@ -295,6 +304,27 @@ pub enum Error {
     /// The requested storage root was not reported by WFT.
     #[error("storage root {0:?} was not reported by WFT")]
     StorageNotFound(String),
+    /// The destination already exists.
+    #[error("{0:?} already exists")]
+    AlreadyExists(String),
+    /// The path does not exist.
+    #[error("{0:?} was not found")]
+    NotFound(String),
+    /// A file was required, but the path is a directory.
+    #[error("{0:?} is a directory")]
+    IsDirectory(String),
+    /// The path or name cannot be sent safely.
+    #[error("{0:?} is not a valid path")]
+    InvalidPath(String),
+    /// The server answered with success, but a listing shows no effect.
+    #[error("server accepted the request but did not apply it: {0}")]
+    NotApplied(String),
+    /// The progress callback stopped the transfer.
+    #[error("transfer cancelled")]
+    Cancelled,
+    /// A response did not have the documented shape.
+    #[error("unexpected response: {0}")]
+    UnexpectedResponse(String),
 }
 
 #[cfg(test)]

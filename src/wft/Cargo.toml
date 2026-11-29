@@ -11,6 +11,7 @@ keywords = ["android", "file-transfer", "wifi"]
 categories = ["network-programming"]
 
 [dependencies]
+bytes.workspace = true
 readable.workspace = true
 mdns-sd.workspace = true
 reqwest.workspace = true
@@ -18,7 +19,14 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "time"] }
+tokio-util = { workspace = true, features = ["io"] }
 tracing.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = [
+  "io-util",
+  "macros",
+  "net",
+  "rt-multi-thread",
+  "sync",
+] }
