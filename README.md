@@ -9,7 +9,7 @@ A Rust workspace for accessing files from the [WiFi File Transfer Android app](h
 - [`fs_plugin`](src/fs-plugin/README.md): Read-only TotalDroid WFX plugin for browsing and downloading.
 - [`wfx`](src/wfx/README.md): WFX ABI adapters with a safe filesystem trait.
 - [`wfx-host`](src/wfx-host/README.md): Unicode WFX host library and CLI modeled on Double Commander.
-- [`wfx-mock`](src/wfx-mock): Scripted WFX plugin that records calls for host tests.
+- [`wfx-mock`](src/wfx-mock/README.md): Scripted WFX plugin that records calls for host tests.
 
 ## Getting started
 
