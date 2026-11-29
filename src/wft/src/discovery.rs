@@ -41,10 +41,12 @@ async fn verify(
     candidates: Vec<DiscoveredServer>,
     timeout: Duration,
 ) -> Result<Vec<DiscoveredServer>, Error> {
+    let client = reqwest::Client::builder().timeout(timeout).build()?;
     let mut verifications = JoinSet::new();
     for candidate in candidates {
+        let client = client.clone();
         verifications.spawn(async move {
-            match crate::ping_with_timeout(candidate.address, timeout).await {
+            match crate::ping(&client, candidate.address).await {
                 Ok(()) => Some(candidate),
                 Err(error) => {
                     debug!(address = %candidate.address, %error, "discarding mDNS candidate");

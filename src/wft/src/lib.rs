@@ -19,6 +19,9 @@ use tracing::{debug, info, trace};
 mod discovery;
 pub use discovery::{DiscoveredServer, discover};
 
+/// Largest `/api/ping` response body accepted before validation.
+const MAX_PING_BODY: usize = 64;
+
 /// Client for the WiFi File Transfer Android app HTTP API.
 #[derive(Clone, Debug)]
 pub struct Wft {
@@ -32,11 +35,7 @@ impl Wft {
     pub async fn new(address: SocketAddr) -> Result<Self> {
         debug!(%address, "Pinging WFT server");
         let client = reqwest::Client::builder().build()?;
-        let url = server_url(address, &["api", "ping"])?;
-        let response = client.get(url.clone()).send().await?;
-        let status = response.status();
-        let body = response.bytes().await?;
-        validate_ping(&url, status, &body)?;
+        ping(&client, address).await?;
 
         let storages = Self::get_json(
             &client,
@@ -200,15 +199,14 @@ fn validate_ping(url: &Url, status: StatusCode, body: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Pings a WFT server, reading at most 64 response bytes within `timeout`.
-async fn ping_with_timeout(address: SocketAddr, timeout: Duration) -> Result<()> {
-    let client = reqwest::Client::builder().timeout(timeout).build()?;
+/// Pings a WFT server, rejecting response bodies over [`MAX_PING_BODY`] bytes.
+async fn ping(client: &reqwest::Client, address: SocketAddr) -> Result<()> {
     let url = server_url(address, &["api", "ping"])?;
     let mut response = client.get(url.clone()).send().await?;
     let status = response.status();
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await? {
-        if body.len() + chunk.len() > 64 {
+        if body.len() + chunk.len() > MAX_PING_BODY {
             return Err(Error::OversizedPingResponse);
         }
         body.extend_from_slice(&chunk);
@@ -279,8 +277,8 @@ pub enum Error {
     /// The HTTP client could not be built or a request failed.
     #[error("network failure: {0}")]
     NetworkFailure(#[from] reqwest::Error),
-    /// The WFT ping response exceeded the discovery size limit.
-    #[error("ping response exceeded 64 bytes")]
+    /// The WFT ping response body was larger than expected.
+    #[error("ping response exceeded {MAX_PING_BODY} bytes")]
     OversizedPingResponse,
     /// Local mDNS discovery failed.
     #[error("WFT discovery failed: {0}")]
