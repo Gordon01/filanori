@@ -25,6 +25,14 @@ pub const WFX_NOTSUPPORTED: i32 = -10;
 /// DC's internal failure code.
 pub const WFX_ERROR: i32 = -20;
 
+#[cfg(unix)]
+const PASCAL_FIND_DATA_PATH_LEN: usize = 1024;
+#[cfg(unix)]
+const FIND_DATA_BUFFER_LEN: usize =
+    size_of::<FindData>() + 2 * (PASCAL_FIND_DATA_PATH_LEN - MAX_PATH);
+#[cfg(not(unix))]
+const FIND_DATA_BUFFER_LEN: usize = size_of::<FindData>();
+
 /// Serializes icon extraction like DC's icon mutex (FR-026).
 static ICON_LOCK: Mutex<()> = Mutex::new(());
 
@@ -500,12 +508,35 @@ impl Module {
     }
 }
 
-/// Lets the plugin fill a guarded `FindData`; returns it when `call` reports success.
+/// Lets the plugin fill a guarded find-data buffer; returns it when `call` reports success.
 fn read_find_data(call: impl FnOnce(*mut FindData) -> bool) -> Option<FindData> {
     let mut found = false;
-    let bytes = guarded(size_of::<FindData>(), 0xa5_u8, &[], |ptr| {
+    let bytes = guarded(FIND_DATA_BUFFER_LEN, 0xa5_u8, &[], |ptr| {
         found = call(ptr.cast());
     });
-    // SAFETY: `bytes` holds a whole packed `FindData`.
+    // SAFETY: `bytes` contains at least the shared packed `FindData` prefix.
     found.then(|| unsafe { bytes.as_ptr().cast::<FindData>().read_unaligned() })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_double_commander_unix_find_data_record() {
+        let mut expected = FindData::default();
+        expected.set_name("ftp-entry");
+
+        let data = read_find_data(|ptr| {
+            // SAFETY: this models the Pascal SDK clearing its 1,024-unit name record.
+            unsafe {
+                ptr.cast::<u8>().write_bytes(0, FIND_DATA_BUFFER_LEN);
+                ptr.cast::<FindData>().write(expected);
+            }
+            true
+        })
+        .unwrap();
+
+        assert_eq!(data.name(), "ftp-entry");
+    }
 }

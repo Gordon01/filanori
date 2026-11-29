@@ -17,9 +17,14 @@ pub(crate) fn guarded<T: Copy + Eq>(
     call(buffer[GUARD..].as_mut_ptr());
     let (before, rest) = buffer.split_at(GUARD);
     let (value, after) = rest.split_at(len);
+    let before_overrun = before.iter().rev().position(|&unit| unit != poison);
+    let after_overrun = after.iter().position(|&unit| unit != poison);
+    let before_changed = before.iter().filter(|&&unit| unit != poison).count();
+    let after_changed = after.iter().filter(|&&unit| unit != poison).count();
     assert!(
-        before.iter().chain(after).all(|&unit| unit == poison),
-        "plugin wrote outside a {len}-unit buffer"
+        before_changed == 0 && after_changed == 0,
+        "plugin wrote outside a {len}-unit buffer (before guard: offset {before_overrun:?}, \
+         {before_changed} changed; after guard: offset {after_overrun:?}, {after_changed} changed)"
     );
     value.to_vec()
 }
@@ -66,5 +71,28 @@ pub(crate) unsafe fn str_pl_copy(dst: *mut u16, value: &str, max_len: i32) {
     unsafe {
         dst.copy_from_nonoverlapping(units.as_ptr(), units.len());
         dst.add(units.len()).write(0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[should_panic(expected = "before guard: offset Some(0), 1 changed")]
+    fn guarded_reports_before_overrun() {
+        let _ = guarded(2, 0xa5_u8, &[], |ptr| {
+            // SAFETY: `ptr` points 64 units into the guarded allocation.
+            unsafe { ptr.sub(1).write(0) };
+        });
+    }
+
+    #[test]
+    #[should_panic(expected = "after guard: offset Some(0), 1 changed")]
+    fn guarded_reports_after_overrun() {
+        let _ = guarded(2, 0xa5_u8, &[], |ptr| {
+            // SAFETY: the guard immediately follows the two-unit buffer.
+            unsafe { ptr.add(2).write(0) };
+        });
     }
 }

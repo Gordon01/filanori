@@ -195,13 +195,16 @@ return false. A missing status export has no effect.
 
 **FR-003 - ABI.** Plugin functions and callbacks use `cdecl` on Unix and
 `stdcall` on Windows. The Unix SDK defines 32-bit `DWORD`, 16-bit `WCHAR`,
-pointer-sized handles, and packed find-data records. ANSI and Unicode
-find-data records are respectively 318 and 592 bytes: the filename starts at
-byte 44 and contains 260 character units; the alternate filename contains 14
-units and starts at byte 304 or 564 respectively. A FILETIME has low and high
-32-bit halves. Remote info contains size-low, size-high, last-write FILETIME,
-and attributes, in that order, in 20 bytes. The 272-byte default-parameters
-structure contains size, version-low, version-high, and a 260-byte INI filename.
+pointer-sized handles, and packed find-data records. The C SDK's ANSI and
+Unicode find-data records are respectively 318 and 592 bytes: the filename
+starts at byte 44 and contains 260 character units; the alternate filename
+contains 14 units and starts at byte 304 or 564 respectively. The bundled
+macOS Pascal FTP plugin clears a 2,120-byte Unicode find-data record, so the
+host reserves that larger Unix buffer while decoding the shared 592-byte
+prefix. A FILETIME has low and high 32-bit halves. Remote info contains
+size-low, size-high, last-write FILETIME, and attributes, in that order, in 20
+bytes. The 272-byte default-parameters structure contains size, version-low,
+version-high, and a 260-byte INI filename.
 ([calling conventions][prototypes], [layouts], [structures][abi])
 
 **FR-004 - Module initialization.** The module registry caches modules by
