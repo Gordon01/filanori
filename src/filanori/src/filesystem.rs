@@ -1,24 +1,25 @@
 //! Safe WFT plugin operations, called by the backend adapter.
 
+mod transfer;
+
 use crate::remote_path::{DevicePath, RemotePath, device_name, discovered_device_name};
 use std::{
     collections::{BTreeMap, HashMap},
     fmt,
     fs::{self, OpenOptions},
-    io::{self, Write},
-    mem,
+    io, mem,
     net::SocketAddr,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard,
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, UNIX_EPOCH},
 };
 use tokio::runtime::Runtime;
 use tracing::{error, info};
-use wft::{DiscoveredServer, Error as WftError, Wft};
-use wfx::Entry;
+use wft::{DiscoveredServer, EntryKind, Error as WftError, Overwrite, Wft};
+use wfx::{Entry, FileError, HostCallbacks, Metadata, abi::FileTime};
 
 /// Display name of the plugin root in the host.
 pub const ROOT_NAME: &str = "Filanori";
@@ -27,18 +28,32 @@ const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(2);
 /// A filesystem operation or plugin initialization failure.
 #[derive(Debug)]
 pub enum Error {
-    /// The remote file or directory does not exist.
+    /// The source file or directory does not exist.
     NotFound,
-    /// The local target exists and overwriting was not requested.
+    /// The target exists and overwriting was not requested.
     Exists,
-    /// A remote WFT request failed.
+    /// Reading from the device failed.
     Read(WftError),
+    /// Modifying the device failed.
+    Modify(WftError),
     /// Writing the local destination failed.
     Write(io::Error),
+    /// Reading the local source failed.
+    LocalRead(io::Error),
     /// Plugin setup, synchronization, or device connection failed.
     Plugin(String),
     /// A shared WFX operation status.
-    Operation(wfx::FileError),
+    Operation(FileError),
+}
+
+impl Error {
+    /// Classifies a failure of a request that modifies the device.
+    fn modify(error: WftError) -> Self {
+        match Self::from(error) {
+            Self::Read(error) => Self::Modify(error),
+            other => other,
+        }
+    }
 }
 
 impl fmt::Display for Error {
@@ -46,8 +61,8 @@ impl fmt::Display for Error {
         match self {
             Self::NotFound => f.write_str("not found"),
             Self::Exists => f.write_str("already exists"),
-            Self::Read(error) => error.fmt(f),
-            Self::Write(error) => error.fmt(f),
+            Self::Read(error) | Self::Modify(error) => error.fmt(f),
+            Self::Write(error) | Self::LocalRead(error) => error.fmt(f),
             Self::Plugin(error) => f.write_str(error),
             Self::Operation(error) => error.fmt(f),
         }
@@ -57,7 +72,9 @@ impl fmt::Display for Error {
 impl From<WftError> for Error {
     fn from(error: WftError) -> Self {
         match error {
-            WftError::HttpStatus { status: 404, .. } => Self::NotFound,
+            WftError::HttpStatus { status: 404, .. } | WftError::NotFound(_) => Self::NotFound,
+            WftError::AlreadyExists(_) => Self::Exists,
+            WftError::Cancelled => Self::Operation(FileError::Aborted),
             error => Self::Read(error),
         }
     }
@@ -94,7 +111,11 @@ fn plugin_slot() -> RwLockReadGuard<'static, PluginSlot> {
     drop(slot);
     let mut slot = PLUGIN.write().unwrap_or_else(PoisonError::into_inner);
     if matches!(*slot, PluginSlot::Uninitialized) {
-        *slot = PluginSlot::Ready(Plugin::new().map_err(|error| error.to_string()));
+        *slot = PluginSlot::Ready(
+            Plugin::new()
+                .map(Box::new)
+                .map_err(|error| error.to_string()),
+        );
     }
     RwLockWriteGuard::downgrade(slot)
 }
@@ -103,7 +124,7 @@ static PLUGIN: RwLock<PluginSlot> = RwLock::new(PluginSlot::Uninitialized);
 
 enum PluginSlot {
     Uninitialized,
-    Ready(Result<Plugin, String>),
+    Ready(Result<Box<Plugin>, String>),
     Finalized,
 }
 
@@ -141,6 +162,8 @@ pub(crate) struct Plugin {
     clients: Mutex<HashMap<SocketAddr, Arc<Wft>>>,
     /// Discovery snapshot, root-listing scope, and background worker.
     discovery: Arc<Mutex<DiscoveryState>>,
+    /// Host callbacks from the latest initialization.
+    callbacks: Mutex<Option<HostCallbacks>>,
 }
 
 #[derive(Default)]
@@ -189,48 +212,126 @@ impl Plugin {
         }
     }
 
-    /// Downloads a device file to a local path, replacing it only when requested.
-    pub(crate) fn get(
+    /// Records the host callbacks used to report transfer progress.
+    pub(crate) fn set_callbacks(&self, callbacks: HostCallbacks) {
+        *lock(&self.callbacks) = Some(callbacks);
+    }
+
+    /// Creates a device directory; an existing directory is accepted so copies can merge.
+    pub(crate) fn mkdir(&self, path: &DevicePath) -> Result<(), Error> {
+        let _span =
+            tracing::info_span!("mkdir", address = %path.address, path = %path.path).entered();
+        let client = self.client(path.address)?;
+        self.runtime.block_on(async {
+            match client.mkdir(&path.path).await {
+                Err(WftError::AlreadyExists(_)) => match client.stat(&path.path).await? {
+                    Some(stat) if stat.kind == EntryKind::Directory => Ok(()),
+                    _ => Err(WftError::AlreadyExists(path.path.clone())),
+                },
+                result => result,
+            }
+            .map_err(Error::modify)
+        })
+    }
+
+    /// Moves a device file to the phone's trash.
+    pub(crate) fn delete(&self, path: &DevicePath) -> Result<(), Error> {
+        let _span =
+            tracing::info_span!("delete", address = %path.address, path = %path.path).entered();
+        let client = self.client(path.address)?;
+        self.runtime.block_on(async {
+            match client.stat(&path.path).await.map_err(Error::from)? {
+                None => Err(Error::NotFound),
+                Some(stat) if stat.kind == EntryKind::Directory => {
+                    Err(Error::Operation(FileError::Unsupported))
+                }
+                Some(_) => client.trash([&path.path]).await.map_err(Error::modify),
+            }
+        })
+    }
+
+    /// Moves an empty device directory to the phone's trash.
+    pub(crate) fn remove_dir(&self, path: &DevicePath) -> Result<(), Error> {
+        let _span =
+            tracing::info_span!("remove_dir", address = %path.address, path = %path.path).entered();
+        let client = self.client(path.address)?;
+        self.runtime.block_on(async {
+            match client.stat(&path.path).await.map_err(Error::from)? {
+                None => return Err(Error::NotFound),
+                Some(stat) if stat.kind != EntryKind::Directory => {
+                    return Err(Error::Operation(FileError::Unsupported));
+                }
+                Some(_) => {}
+            }
+            let directory = client.directory(&path.path).await.map_err(Error::from)?;
+            if !directory.directories.is_empty() || !directory.files.is_empty() {
+                return Err(Error::Plugin(format!(
+                    "directory {} is not empty",
+                    path.path
+                )));
+            }
+            client.trash([&path.path]).await.map_err(Error::modify)
+        })
+    }
+
+    /// Copies or moves a device entry into another device directory, keeping its name.
+    ///
+    /// A directory can also be renamed, because its contents are moved one by one.
+    pub(crate) fn rename(
         &self,
-        remote: &DevicePath,
-        local: &Path,
+        old: &DevicePath,
+        new: &DevicePath,
+        is_move: bool,
         overwrite: bool,
     ) -> Result<(), Error> {
         let _span = tracing::info_span!(
-            "get_file",
-            address = %remote.address,
-            remote_path = %remote.path,
-            local_path = %local.display(),
+            "rename",
+            address = %old.address,
+            old = %old.path,
+            new = %new.path,
+            is_move,
             overwrite
         )
         .entered();
-        let client = self.client(remote.address)?;
-        let root = &client.storages().selected_root().root_path;
-        let remote_path = format!("{}/{}", root.trim_end_matches('/'), remote.path);
-        let contents = {
-            let _span = tracing::info_span!(
-                "download",
-                address = %remote.address,
-                device_path = %remote_path
-            )
-            .entered();
-            let contents = self
-                .runtime
-                .block_on(client.download_file(remote_path))?
-                .bytes;
-            info!(size = contents.len(), "downloaded WFT file");
-            contents
-        };
-        if overwrite {
-            fs::write(local, contents)?;
-        } else {
-            OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(local)?
-                .write_all(&contents)?;
+        if old.address != new.address {
+            return Err(Error::Operation(FileError::Unsupported));
         }
-        Ok(())
+        let overwrite = if overwrite {
+            Overwrite::Replace
+        } else {
+            Overwrite::Fail
+        };
+        let client = self.client(old.address)?;
+        self.runtime.block_on(async {
+            let stat = client
+                .stat(&old.path)
+                .await
+                .map_err(Error::from)?
+                .ok_or(Error::NotFound)?;
+            let result = match (stat.kind, is_move) {
+                (EntryKind::Directory, true) => {
+                    client.move_dir(&old.path, &new.path, overwrite).await
+                }
+                (EntryKind::Directory, false) => {
+                    client.copy_dir(&old.path, &new.path, overwrite).await
+                }
+                (EntryKind::File, _) if old.split_name().1 != new.split_name().1 => {
+                    // The server cannot rename a file while copying or moving it.
+                    return Err(Error::Operation(FileError::Unsupported));
+                }
+                (EntryKind::File, true) => {
+                    client
+                        .move_file(&old.path, new.split_name().0, overwrite)
+                        .await
+                }
+                (EntryKind::File, false) => {
+                    client
+                        .copy_file(&old.path, new.split_name().0, overwrite)
+                        .await
+                }
+            };
+            result.map_err(Error::modify)
+        })
     }
 
     /// Initializes logging and creates the runtime without contacting any device.
@@ -246,6 +347,7 @@ impl Plugin {
             runtime,
             clients: Mutex::new(HashMap::new()),
             discovery: Arc::new(Mutex::new(DiscoveryState::default())),
+            callbacks: Mutex::new(None),
         })
     }
 
@@ -357,18 +459,28 @@ impl Plugin {
             .directories
             .into_iter()
             .rev()
-            .map(|entry| Entry::directory(entry.name))
-            .chain(
-                directory
-                    .files
-                    .into_iter()
-                    .rev()
-                    .map(|entry| Entry::file(entry.name, entry.size)),
-            )
+            .map(|entry| Entry {
+                metadata: metadata(&entry),
+                ..Entry::directory(entry.name)
+            })
+            .chain(directory.files.into_iter().rev().map(|entry| Entry {
+                metadata: metadata(&entry),
+                ..Entry::file(entry.name, entry.size)
+            }))
             .collect();
         info!(%address, count = entries.len(), "listed WFT directory");
         Ok(entries)
     }
+}
+
+/// Listing metadata with the last write time reported by the device.
+fn metadata(entry: &wft::Entry) -> Metadata {
+    let mut metadata = Metadata::default();
+    if entry.modified > 0 {
+        let modified = UNIX_EPOCH + Duration::from_millis(entry.modified);
+        metadata.times[2] = FileTime::from(modified);
+    }
+    metadata
 }
 
 impl Drop for Plugin {

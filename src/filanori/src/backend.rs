@@ -5,9 +5,23 @@ use crate::{
     remote_path::{DevicePath, RemotePath},
 };
 use std::path::Path;
-use wfx::{Entry, FileError, FileSystem};
+use wfx::{Entry, FileError, FileSystem, HostCallbacks, TransferOptions, abi::RemoteInfo};
 
 pub struct Backend;
+
+fn device_file(path: &str, operation: &str) -> Result<DevicePath, Error> {
+    DevicePath::parse_file(path).map_err(|error| {
+        tracing::error!(%error, operation, "invalid WFX path");
+        Error::NotFound
+    })
+}
+
+fn device_entry(path: &str, operation: &str) -> Result<DevicePath, Error> {
+    DevicePath::parse_entry(path).map_err(|error| {
+        tracing::error!(%error, operation, "invalid WFX path");
+        Error::NotFound
+    })
+}
 
 impl FileSystem for Backend {
     type Error = Error;
@@ -16,6 +30,13 @@ impl FileSystem for Backend {
 
     fn init(&self) -> Result<(), Error> {
         with_plugin(|_| Ok(()))
+    }
+
+    fn init_with_callbacks(&self, callbacks: HostCallbacks) -> Result<(), Error> {
+        with_plugin(|plugin| {
+            plugin.set_callbacks(callbacks);
+            Ok(())
+        })
     }
 
     fn list(&self, path: &str) -> Result<Vec<Entry>, Error> {
@@ -27,11 +48,60 @@ impl FileSystem for Backend {
     }
 
     fn get(&self, remote: &str, local: &Path, overwrite: bool) -> Result<(), Error> {
-        let remote = DevicePath::parse_file(remote).map_err(|error| {
-            tracing::error!(%error, "invalid WFX download path");
-            Error::NotFound
-        })?;
-        with_plugin(|plugin| plugin.get(&remote, local, overwrite))
+        let options = TransferOptions {
+            overwrite,
+            ..TransferOptions::default()
+        };
+        self.get_with_options(remote, local, options, None)
+    }
+
+    fn get_with_options(
+        &self,
+        remote: &str,
+        local: &Path,
+        options: TransferOptions,
+        _info: Option<&RemoteInfo>,
+    ) -> Result<(), Error> {
+        if options.move_file {
+            return Err(FileError::Unsupported.into());
+        }
+        let device = device_file(remote, "download")?;
+        with_plugin(|plugin| plugin.get(&device, remote, local, options))
+    }
+
+    fn put(&self, local: &Path, remote: &str, options: TransferOptions) -> Result<(), Error> {
+        if options.move_file {
+            return Err(FileError::Unsupported.into());
+        }
+        let device = device_file(remote, "upload")?;
+        with_plugin(|plugin| plugin.put(local, &device, remote, options))
+    }
+
+    fn rename(
+        &self,
+        old: &str,
+        new: &str,
+        is_move: bool,
+        overwrite: bool,
+        _info: Option<&RemoteInfo>,
+    ) -> Result<(), Error> {
+        let (old, new) = (device_entry(old, "rename")?, device_entry(new, "rename")?);
+        with_plugin(|plugin| plugin.rename(&old, &new, is_move, overwrite))
+    }
+
+    fn mkdir(&self, path: &str) -> Result<(), Error> {
+        let device = device_entry(path, "mkdir")?;
+        with_plugin(|plugin| plugin.mkdir(&device))
+    }
+
+    fn delete(&self, path: &str) -> Result<(), Error> {
+        let device = device_file(path, "delete")?;
+        with_plugin(|plugin| plugin.delete(&device))
+    }
+
+    fn remove_dir(&self, path: &str) -> Result<(), Error> {
+        let device = device_entry(path, "remove_dir")?;
+        with_plugin(|plugin| plugin.remove_dir(&device))
     }
 
     fn status(&self, path: &str, start_end: i32, operation: i32) {
@@ -50,9 +120,9 @@ impl From<Error> for FileError {
         match error {
             Error::NotFound => Self::NotFound,
             Error::Exists => Self::Exists,
-            Error::Write(_) => Self::Write,
+            Error::Write(_) | Error::Modify(_) => Self::Write,
             Error::Operation(error) => error,
-            _ => Self::Read,
+            Error::Read(_) | Error::LocalRead(_) | Error::Plugin(_) => Self::Read,
         }
     }
 }

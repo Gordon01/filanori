@@ -3,7 +3,7 @@ name = "filanori"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "A read-only Double Commander WFX filesystem plugin"
+description = "A Double Commander WFX filesystem plugin for WiFi File Transfer devices"
 
 [lib]
 crate-type = ["cdylib"]
@@ -11,6 +11,11 @@ crate-type = ["cdylib"]
 [dependencies]
 wft.workspace = true
 wfx.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread"] }
+tokio = { workspace = true, features = [
+  "fs",
+  "macros",
+  "rt-multi-thread",
+  "time",
+] }
 tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["fmt"] }

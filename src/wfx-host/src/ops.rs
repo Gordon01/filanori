@@ -252,6 +252,11 @@ impl FileSource {
     #[must_use]
     pub fn fill_single_file(&self, full_path: &str) -> Option<File> {
         let _binding = self.activate();
+        self.find_entry(full_path)
+    }
+
+    /// [`Self::fill_single_file`] for callers that already hold the operation binding.
+    pub(crate) fn find_entry(&self, full_path: &str) -> Option<File> {
         let (dir, name) = split_path(full_path);
         let mut found = None;
         let _ = self.scan(dir, false, |data| {

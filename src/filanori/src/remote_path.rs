@@ -93,6 +93,23 @@ impl DevicePath {
         }
         Ok(remote)
     }
+
+    /// Parses a file or directory below the device root, ignoring trailing slashes.
+    pub fn parse_entry(value: &str) -> Result<Self, InvalidPath> {
+        let mut remote: Self = value.parse()?;
+        remote
+            .path
+            .truncate(remote.path.trim_end_matches('/').len());
+        if remote.path.is_empty() {
+            return Err(InvalidPath(value.to_owned()));
+        }
+        Ok(remote)
+    }
+
+    /// Splits the path into its parent directory and final name.
+    pub fn split_name(&self) -> (&str, &str) {
+        self.path.rsplit_once('/').unwrap_or(("", &self.path))
+    }
 }
 
 /// Formats a device entry name, omitting the default WFT port.
@@ -148,5 +165,21 @@ mod tests {
         let device: DevicePath = "/192.168.1.2/DCIM".parse().unwrap();
         assert_eq!(device.address, "192.168.1.2:1234".parse().unwrap());
         assert_eq!(device.path, "DCIM");
+    }
+
+    #[test]
+    fn entries_ignore_trailing_slashes_but_not_the_device_root() {
+        let entry = DevicePath::parse_entry("/192.168.1.2/Download/new/").unwrap();
+        assert_eq!(entry.path, "Download/new");
+        assert_eq!(entry.split_name(), ("Download", "new"));
+        assert_eq!(
+            DevicePath::parse_entry("/192.168.1.2/a")
+                .unwrap()
+                .split_name(),
+            ("", "a")
+        );
+        for root in ["/192.168.1.2", "/192.168.1.2/", "/", "relative"] {
+            assert!(DevicePath::parse_entry(root).is_err(), "{root:?}");
+        }
     }
 }

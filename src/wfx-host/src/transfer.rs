@@ -423,7 +423,7 @@ impl<'a> Helper<'a> {
         }
         if self.mode != Mode::CopyOut {
             // DC lists the target to describe it in the prompt.
-            let _ = self.source.fill_single_file(target);
+            let _ = self.source.find_entry(target);
         }
         Ok(
             match self

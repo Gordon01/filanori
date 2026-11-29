@@ -1,15 +1,16 @@
 # Filanori WFX plugin
 
-This is a minimal, read-only Double Commander WFX plugin backed by the
+This is a Double Commander WFX plugin backed by the
 [WiFi File Transfer (WFT) API](../wft/README.md). It connects to
-devices by IP address, lists their selected storage roots, and downloads files.
+devices by IP address, lists their selected storage roots, and transfers and
+manages files.
 
 The reusable [`wfx`](../wfx) crate handles the host ABI through a safe
 `FileSystem` trait. This crate implements that trait with WFT operations and
 uses `wfx::export!` to generate the C exports, including its finalization hook.
 The plugin forbids handwritten unsafe code.
 
-Listing and download operations acquire the shared plugin, lazily initializing logging and the
+Listing and transfer operations acquire the shared plugin, lazily initializing logging and the
 runtime without contacting any device. Explicit host initialization uses the
 same path; subsequent operations reuse the plugin.
 Plugin initialization failures are cached until the plugin is reloaded.
@@ -27,8 +28,21 @@ only during an actual root-list operation, not when navigating directly to an
 IP-address path. Direct numeric IP paths continue to connect without discovery.
 Entries display the app name and address, for example
 `filetransfer56 (192.168.1.2)`. Port 1234 is omitted; nondefault ports are
-included. Copying files from devices is supported; uploads, deletion, and a
-configuration UI are not implemented.
+included. A configuration UI is not implemented.
+
+## Operations
+
+| Double Commander action | Behavior |
+| --- | --- |
+| List | Names, sizes, and modification times. |
+| Copy from a device | Streamed to disk with progress, abort, and resume of partial files. |
+| Copy to a device | Streamed upload with progress and abort; resume is not supported. A name clash asks to overwrite, and the replaced file goes to the phone's trash. |
+| Copy or move within a device | Per file; directories are merged by name. |
+| Rename (F6) | Directories can be renamed. A file keeps its name and can only change directory, because the app has no rename call. |
+| Delete | Moves to the phone's trash (`.FileTransfer/.Trash`); nothing is deleted permanently. |
+| Create directory | Succeeds when the directory already exists, so copied trees merge. |
+
+Copying or moving between devices, setting attributes or times, and executing files are not supported.
 
 ## Remote paths
 
