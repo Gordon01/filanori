@@ -4,6 +4,8 @@
 ///
 /// `export!(backend)` preserves the six read-only exports.
 /// `export!(backend, status)` also exposes only `FsStatusInfoW`.
+/// `export!(backend, write)` additionally exposes `FsPutFileW`, `FsRenMovFileW`,
+/// `FsMkDirW`, `FsDeleteFileW`, and `FsRemoveDirW`.
 /// `export!(backend, full)` additionally exposes optional operations, callbacks,
 /// and call observation.
 /// Unsupported trait methods return explicit errors, not success stubs.
@@ -53,12 +55,7 @@ macro_rules! export {
         const _: $crate::abi::FsInitW = FsInitW;
     };
     ($backend:expr, full) => {
-        $crate::export!($backend, status);
-        $crate::__wfx_export!($backend, FsPutFileW, put, (local: *const u16, remote: *const u16, flags: i32), i32);
-        $crate::__wfx_export!($backend, FsRenMovFileW, rename, (old: *const u16, new: *const u16, is_move: i32, overwrite: i32, info: *mut $crate::abi::RemoteInfo), i32);
-        $crate::__wfx_path_export!($backend, FsMkDirW, Mkdir);
-        $crate::__wfx_path_export!($backend, FsDeleteFileW, Delete);
-        $crate::__wfx_path_export!($backend, FsRemoveDirW, RemoveDir);
+        $crate::export!($backend, write);
         $crate::__wfx_path_export!($backend, FsDisconnectW, Disconnect);
         $crate::__wfx_export!($backend, FsSetAttrW, set_attr, (path: *const u16, attributes: i32), i32);
         $crate::__wfx_export!($backend, FsSetTimeW, set_time, (path: *const u16, creation: *mut $crate::abi::FileTime, access: *mut $crate::abi::FileTime, write: *mut $crate::abi::FileTime), i32);
@@ -82,6 +79,14 @@ macro_rules! export {
         const _: $crate::abi::FsSetCryptCallbackW = FsSetCryptCallbackW;
         const _: $crate::abi::FsGetBackgroundFlags = FsGetBackgroundFlags;
         const _: $crate::abi::FsLinksToLocalFiles = FsLinksToLocalFiles;
+    };
+    ($backend:expr, write) => {
+        $crate::export!($backend, status);
+        $crate::__wfx_export!($backend, FsPutFileW, put, (local: *const u16, remote: *const u16, flags: i32), i32);
+        $crate::__wfx_export!($backend, FsRenMovFileW, rename, (old: *const u16, new: *const u16, is_move: i32, overwrite: i32, info: *mut $crate::abi::RemoteInfo), i32);
+        $crate::__wfx_path_export!($backend, FsMkDirW, Mkdir);
+        $crate::__wfx_path_export!($backend, FsDeleteFileW, Delete);
+        $crate::__wfx_path_export!($backend, FsRemoveDirW, RemoveDir);
     };
     ($backend:expr, status) => {
         $crate::export!($backend);
