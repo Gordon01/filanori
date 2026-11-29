@@ -1,4 +1,4 @@
-//! WFX paths with numeric device addresses and storage-relative device paths.
+//! WFX paths with device addresses and storage-relative device paths.
 
 use std::{
     fmt,
@@ -60,18 +60,7 @@ impl FromStr for DevicePath {
         let invalid = || InvalidPath(value.to_owned());
         let path = value.strip_prefix('/').ok_or_else(invalid)?;
         let (device, path) = path.split_once('/').unwrap_or((path, ""));
-        let address = device_address(device)
-            .or_else(|| {
-                device
-                    .parse::<SocketAddr>()
-                    .or_else(|_| {
-                        device
-                            .parse::<IpAddr>()
-                            .map(|ip| SocketAddr::new(ip, DEFAULT_PORT))
-                    })
-                    .ok()
-            })
-            .ok_or_else(invalid)?;
+        let address = device_address(device).ok_or_else(invalid)?;
         Ok(Self {
             address,
             path: path.to_owned(),
@@ -79,9 +68,12 @@ impl FromStr for DevicePath {
     }
 }
 
+/// Parses a numeric device name or the address in a `name (address)` entry.
 fn device_address(device: &str) -> Option<SocketAddr> {
-    let (_, address) = device.rsplit_once(" (")?;
-    let address = address.strip_suffix(')')?;
+    let address = match device.rsplit_once(" (") {
+        Some((_, address)) => address.strip_suffix(')')?,
+        None => device,
+    };
     address
         .parse::<SocketAddr>()
         .or_else(|_| {
