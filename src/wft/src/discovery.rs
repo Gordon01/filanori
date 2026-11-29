@@ -1,5 +1,5 @@
 use crate::Error;
-use mdns_sd::{DaemonStatus, ServiceDaemon, ServiceEvent};
+use mdns_sd::{DaemonStatus, ScopedIp, ServiceDaemon, ServiceEvent};
 use std::{
     collections::BTreeMap,
     fmt::Display,
@@ -95,7 +95,7 @@ async fn collect_candidates(
         for ip in service
             .get_addresses()
             .iter()
-            .copied()
+            .map(ScopedIp::to_ip_addr)
             .filter(usable_address)
         {
             if candidates.len() == MAX_CANDIDATES {
