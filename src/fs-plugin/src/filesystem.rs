@@ -9,7 +9,9 @@ use std::{
     mem,
     net::SocketAddr,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard,
+    },
     thread::{self, JoinHandle},
     time::Duration,
 };
@@ -71,41 +73,49 @@ impl From<io::Error> for Error {
 }
 
 /// Acquires the shared plugin, runs a typed operation, and logs failures.
+///
+/// The operation holds a read lock, so [`finalize`] waits for it to return.
 pub(crate) fn with_plugin<T>(
     operation: impl FnOnce(&Plugin) -> Result<T, Error>,
 ) -> Result<T, Error> {
-    let result = shared_plugin().and_then(|plugin| operation(&plugin));
+    let result = plugin_slot().plugin().and_then(operation);
     if let Err(error) = &result {
         error!(%error, "command failed");
     }
     result
 }
 
-/// Returns the plugin, creating it on first use.
-fn shared_plugin() -> Result<Arc<Plugin>, Error> {
-    let mut slot = lock(&PLUGIN);
+/// Returns a read guard for the plugin slot, creating the plugin on first use.
+fn plugin_slot() -> RwLockReadGuard<'static, PluginSlot> {
+    let slot = PLUGIN.read().unwrap_or_else(PoisonError::into_inner);
+    if !matches!(*slot, PluginSlot::Uninitialized) {
+        return slot;
+    }
+    drop(slot);
+    let mut slot = PLUGIN.write().unwrap_or_else(PoisonError::into_inner);
     if matches!(*slot, PluginSlot::Uninitialized) {
-        *slot = PluginSlot::Ready(
-            Plugin::new()
-                .map(Arc::new)
-                .map_err(|error| error.to_string()),
-        );
+        *slot = PluginSlot::Ready(Plugin::new().map_err(|error| error.to_string()));
     }
-    match &*slot {
-        PluginSlot::Ready(Ok(plugin)) => Ok(Arc::clone(plugin)),
-        PluginSlot::Ready(Err(error)) => Err(Error::Plugin(error.clone())),
-        PluginSlot::Uninitialized | PluginSlot::Finalized => {
-            Err(Error::Plugin("plugin has been finalized".into()))
-        }
-    }
+    RwLockWriteGuard::downgrade(slot)
 }
 
-static PLUGIN: Mutex<PluginSlot> = Mutex::new(PluginSlot::Uninitialized);
+static PLUGIN: RwLock<PluginSlot> = RwLock::new(PluginSlot::Uninitialized);
 
 enum PluginSlot {
     Uninitialized,
-    Ready(Result<Arc<Plugin>, String>),
+    Ready(Result<Plugin, String>),
     Finalized,
+}
+
+impl PluginSlot {
+    fn plugin(&self) -> Result<&Plugin, Error> {
+        match self {
+            Self::Ready(Ok(plugin)) => Ok(plugin),
+            Self::Ready(Err(error)) => Err(Error::Plugin(error.clone())),
+            Self::Uninitialized => Err(Error::Plugin("plugin is not initialized".into())),
+            Self::Finalized => Err(Error::Plugin("plugin has been finalized".into())),
+        }
+    }
 }
 
 /// Locks a mutex, recovering the data if a previous holder panicked.
@@ -113,21 +123,14 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Stops the discovery worker and releases runtime resources before unloading the plugin.
+/// Waits for in-flight operations, then stops discovery and the runtime before unload.
 pub(crate) fn finalize() {
-    let slot = mem::replace(&mut *lock(&PLUGIN), PluginSlot::Finalized);
-    let PluginSlot::Ready(Ok(mut plugin)) = slot else {
-        return;
-    };
-    loop {
-        match Arc::try_unwrap(plugin) {
-            Ok(plugin) => return plugin.stop_discovery(),
-            Err(shared) => {
-                plugin = shared;
-                thread::yield_now();
-            }
-        }
-    }
+    let slot = mem::replace(
+        &mut *PLUGIN.write().unwrap_or_else(PoisonError::into_inner),
+        PluginSlot::Finalized,
+    );
+    // Dropping the plugin after releasing the lock joins its discovery worker.
+    drop(slot);
 }
 
 /// Shared runtime and lazily connected clients, keyed by device address.
@@ -302,19 +305,6 @@ impl Plugin {
         }
     }
 
-    fn stop_discovery(&self) {
-        let worker = {
-            let mut state = lock(&self.discovery);
-            state.root_listing_depth = 0;
-            state.worker.take()
-        };
-        if let Some(worker) = worker
-            && worker.join().is_err()
-        {
-            error!("WFT discovery worker panicked");
-        }
-    }
-
     /// Configures file logging once, caching success or the initialization error.
     fn initialize_logging() -> Result<(), String> {
         static LOGGING: OnceLock<Result<(), String>> = OnceLock::new();
@@ -378,5 +368,17 @@ impl Plugin {
             .collect();
         info!(%address, count = entries.len(), "listed WFT directory");
         Ok(entries)
+    }
+}
+
+impl Drop for Plugin {
+    /// Joins the discovery worker so its mDNS daemon stops before the runtime.
+    fn drop(&mut self) {
+        let worker = lock(&self.discovery).worker.take();
+        if let Some(worker) = worker
+            && worker.join().is_err()
+        {
+            error!("WFT discovery worker panicked");
+        }
     }
 }
