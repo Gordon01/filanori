@@ -33,5 +33,5 @@ socket addresses.
 ## TODO
 
 See the [API documentation](https://docs.rs/wft/latest/wft/) for method details and errors,
-or the [protocol specification](https://github.com/Gordon01/fast-sync/blob/main/src/wft/spec/wifi-file-transfer.md)
+or the [protocol specification](https://github.com/Gordon01/filanori/blob/main/src/wft/spec/wifi-file-transfer.md)
 for HTTP endpoints and discovery.

@@ -4,8 +4,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "A CLI for syncing files from WiFi File Transfer"
-homepage = "https://github.com/Gordon01/fast-sync"
-repository = "https://github.com/Gordon01/fast-sync"
+homepage = "https://github.com/Gordon01/filanori"
+repository = "https://github.com/Gordon01/filanori"
 keywords = ["android", "file-transfer", "wifi"]
 categories = ["command-line-utilities", "network-programming"]
 

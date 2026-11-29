@@ -148,7 +148,7 @@ fn finalize_export_delegates_to_plugin() {
         ])
         .env("HOME", &home)
         .env(CHILD, "1")
-        .env(PLUGIN, common::path("fs_plugin"))
+        .env(PLUGIN, common::path("filanori"))
         .output()
         .expect("finalizer test process runs");
     fs::remove_dir_all(&home).expect("remove finalizer test home");

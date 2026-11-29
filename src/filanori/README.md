@@ -1,4 +1,4 @@
-# TotalDroid WFX plugin
+# Filanori WFX plugin
 
 This is a minimal, read-only Double Commander WFX plugin backed by the
 [WiFi File Transfer (WFT) API](../wft/README.md). It connects to
@@ -18,7 +18,7 @@ connections by IP address and port. Each device uses its own storage root with
 the greatest reported capacity. Failed device connections are reported and can be
 retried.
 
-The plugin root is displayed as `TotalDroid` in Double Commander and contains
+The plugin root is displayed as `Filanori` in Double Commander and contains
 devices discovered by browsing local mDNS `_http._tcp` services and verifying
 their `/api/ping` response. A root listing returns the last successful snapshot
 immediately and starts a two-second background scan; refresh the root to show
@@ -36,7 +36,7 @@ Remote names are decoded by `wfx`, then parsed by this plugin's safe backend ada
 This plugin uses the forward slashes supplied by Double Commander on Unix,
 rather than the backslashes described in the
 [WFX SDK](https://ghisler.github.io/WFX-SDK/fsfindfirst.htm).
-`TotalDroid` is not part of the remote name.
+`Filanori` is not part of the remote name.
 
 Examples (remote names, not local filesystem paths):
 
@@ -68,18 +68,21 @@ It never includes the device address or the plugin root name.
 Build the plugin from the repository root:
 
 ```sh
-cargo build --release -p fs_plugin
+cargo build --release -p filanori
 ```
 
-On macOS the library is `target/release/libfs_plugin.dylib`. Add it in Double
-Commander's filesystem-plugin settings, then open the `TotalDroid` root. A
-connection or request failure is written to `~/Library/Application Support/fast-sync/plugin.log`.
+On macOS the library is `target/release/libfilanori.dylib`. Add it in Double
+Commander's filesystem-plugin settings, then open the `Filanori` root. A
+connection or request failure is written to `~/Library/Logs/filanori/plugin.log`.
 
 The Nix package can also be built from the repository root:
 
 ```sh
-nix build .#fs-plugin
+nix build .#filanori
 ```
+
+The resulting plugin is `result/filanori.wfx`. Existing TotalDroid
+installations must be updated to use the renamed plugin.
 
 ## References
 

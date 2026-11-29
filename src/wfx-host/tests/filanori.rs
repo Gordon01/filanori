@@ -1,4 +1,4 @@
-//! Offline tests for the real TotalDroid `fs_plugin` through the DC host.
+//! Offline tests for the real Filanori plugin through the DC host.
 
 mod common;
 
@@ -20,12 +20,12 @@ fn open() -> FileSource {
     };
     let host = Host::new(config, Arc::new(Unattended));
     // SAFETY: the workspace plugin implements the WFX ABI.
-    unsafe { host.open(common::path("fs_plugin")) }.expect("plugin loads")
+    unsafe { host.open(common::path("filanori")) }.expect("plugin loads")
 }
 
 #[test]
 fn root_name() {
-    assert_eq!(open().root(), "TotalDroid");
+    assert_eq!(open().root(), "Filanori");
 }
 
 #[test]

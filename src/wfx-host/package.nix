@@ -12,7 +12,7 @@
           "-p"
           "wfx-host"
         ];
-        # Tests build and load wfx-mock and fs_plugin via nested cargo.
+        # Tests build and load wfx-mock and filanori via nested cargo.
         cargoTestFlags = [
           "-p"
           "wfx-host"

@@ -1,5 +1,5 @@
 [package]
-name = "fs_plugin"
+name = "filanori"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

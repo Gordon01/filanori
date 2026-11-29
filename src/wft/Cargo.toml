@@ -4,9 +4,9 @@ version = "0.0.4"
 edition.workspace = true
 license.workspace = true
 description = "A client for the WiFi File Transfer HTTP protocol"
-homepage = "https://github.com/Gordon01/fast-sync"
+homepage = "https://github.com/Gordon01/filanori"
 documentation = "https://docs.rs/wft"
-repository = "https://github.com/Gordon01/fast-sync"
+repository = "https://github.com/Gordon01/filanori"
 keywords = ["android", "file-transfer", "wifi"]
 categories = ["network-programming"]
 

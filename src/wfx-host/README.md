@@ -16,7 +16,7 @@ cargo test -p wfx -- --ignored         # known ABI gaps in `wfx`
 
 `tests/scenarios.rs` replays the spec scenarios against
 [`wfx-mock`](../wfx-mock), a scripted plugin that records every host call, and
-compares the full call traces. `tests/fs_plugin.rs` loads the real TotalDroid
+compares the full call traces. `tests/filanori.rs` loads the real Filanori
 plugin offline.
 
 ## CLI

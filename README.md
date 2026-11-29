@@ -1,39 +1,29 @@
-# fast-sync
+# Filanori
 
-A Rust workspace for accessing files from the [WiFi File Transfer Android app](https://play.google.com/store/apps/details?id=com.techprd.filetransfer) over Wi-Fi, with a sync CLI and a Double Commander filesystem plugin.
+Filanori is a read-only Double Commander filesystem plugin for browsing and downloading files from the [WiFi File Transfer Android app](https://play.google.com/store/apps/details?id=com.techprd.filetransfer) over Wi-Fi. Build it with `nix build .#filanori`, then add `result/filanori.wfx` in Double Commander's filesystem-plugin settings.
 
-## Crates
+## Using Filanori
 
-- [`fast-sync`](src/fast-sync/README.md): CLI for downloading files from a device.
-- [`wft`](src/wft/README.md): WiFi File Transfer protocol client.
-- [`fs_plugin`](src/fs-plugin/README.md): Read-only TotalDroid WFX plugin for browsing and downloading.
-- [`wfx`](src/wfx/README.md): WFX ABI adapters with a safe filesystem trait.
-- [`wfx-host`](src/wfx-host/README.md): Unicode WFX host library and CLI modeled on Double Commander.
-- [`wfx-mock`](src/wfx-mock/README.md): Scripted WFX plugin that records calls for host tests.
+Start the Android app's HTTP server before opening the `Filanori` root in
+Double Commander. The plugin discovers devices on the local network when its
+root is listed; direct numeric IP paths remain available. Only load trusted
+plugins. See the [plugin README](src/filanori/README.md) for installation,
+discovery, and usage details.
 
-## Getting started
-
-Start the Android app's HTTP server and use the device's IP address:
+To inspect the built plugin with the host:
 
 ```sh
-nix run .#fast-sync -- --ip 192.168.1.111 pull
-```
-
-See the [fast-sync README](src/fast-sync/README.md) for options and sync behavior.
-
-To build the TotalDroid plugin on macOS and inspect it with the host:
-
-```sh
-nix build .#fs-plugin
-nix run .#wfx-host -- ./result/TotalDroid.WFX info
+nix run .#wfx-host -- ./result/filanori.wfx info
 nix run .#wfx-host -- --help
 ```
 
-Only load trusted plugins. The plugin discovers WFT devices on the local network
-when its root is listed; direct numeric IP paths remain available. See its
-[discovery and installation instructions](src/fs-plugin/README.md).
-The [host README](src/wfx-host/README.md) covers CLI usage and compatibility
-limits, and links to the Double Commander behavior specification and tests.
+## Other crates
+
+- [`fast-sync`](src/fast-sync/README.md): CLI for downloading files from a device.
+- [`wft`](src/wft/README.md): WiFi File Transfer protocol client.
+- [`wfx`](src/wfx/README.md): WFX ABI adapters with a safe filesystem trait.
+- [`wfx-host`](src/wfx-host/README.md): Unicode WFX host library and CLI modeled on Double Commander.
+- [`wfx-mock`](src/wfx-mock/README.md): Scripted WFX plugin that records calls for host tests.
 
 ## Development
 

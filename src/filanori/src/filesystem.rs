@@ -21,7 +21,7 @@ use wft::{DiscoveredServer, Error as WftError, Wft};
 use wfx::Entry;
 
 /// Display name of the plugin root in the host.
-pub const ROOT_NAME: &str = "TotalDroid";
+pub const ROOT_NAME: &str = "Filanori";
 /// Time budget for one background device discovery.
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(2);
 /// A filesystem operation or plugin initialization failure.
@@ -312,9 +312,9 @@ impl Plugin {
             .get_or_init(|| {
                 let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?);
                 let directory = home.join(if cfg!(target_os = "macos") {
-                    "Library/Logs/fast-sync"
+                    "Library/Logs/filanori"
                 } else {
-                    ".local/state/fast-sync"
+                    ".local/state/filanori"
                 });
                 fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
                 let file = OpenOptions::new()

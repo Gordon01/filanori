@@ -1,5 +1,5 @@
 {
-  description = "A WiFi File Transfer client";
+  description = "Filanori, a WiFi File Transfer filesystem plugin";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";

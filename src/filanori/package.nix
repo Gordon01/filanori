@@ -4,30 +4,30 @@
     { pkgs, ... }:
     {
       packages = {
-        fs-plugin = pkgs.rustPlatform.buildRustPackage {
-          pname = "totaldroid-wfx";
+        filanori = pkgs.rustPlatform.buildRustPackage {
+          pname = "filanori";
           version = (fromTOML (builtins.readFile ../../Cargo.toml)).workspace.package.version;
           src = ../..;
           cargoLock.lockFile = ../../Cargo.lock;
           cargoBuildFlags = [
             "-p"
-            "fs_plugin"
+            "filanori"
           ];
           cargoTestFlags = [
             "-p"
-            "fs_plugin"
+            "filanori"
           ];
 
           installPhase = ''
             runHook preInstall
             install -Dm755 \
-              "target/${pkgs.stdenv.hostPlatform.rust.rustcTarget}/release/libfs_plugin.dylib" \
-              "$out/TotalDroid.WFX"
+              "target/${pkgs.stdenv.hostPlatform.rust.rustcTarget}/release/libfilanori.dylib" \
+              "$out/filanori.wfx"
             runHook postInstall
           '';
 
           meta = {
-            description = "TotalDroid Double Commander WFX plugin";
+            description = "Filanori Double Commander WFX plugin";
             platforms = pkgs.lib.platforms.darwin;
           };
         };
