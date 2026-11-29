@@ -15,6 +15,6 @@ mod exports;
 mod support;
 
 #[doc(hidden)]
-pub use support::{find_close, first, get_def_root_name, next, wide};
+pub use support::{find_close, first, get_def_root_name, next};
 #[doc(hidden)]
 pub use tracing as __tracing;

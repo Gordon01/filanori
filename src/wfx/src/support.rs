@@ -5,7 +5,6 @@ use crate::{
     filesystem::{Entry, FileSystem},
 };
 use std::ffi::{c_char, c_void};
-use widestring::U16CStr;
 
 type FindHandle = std::vec::IntoIter<Entry>;
 
@@ -74,13 +73,4 @@ pub unsafe fn get_def_root_name<B: FileSystem>(_backend: &B, root_name: *mut c_c
         root_name.copy_from_nonoverlapping(name.as_ptr().cast(), len);
         root_name.add(len).write(0);
     }
-}
-
-/// Decodes a nullable host UTF-16 string lossily.
-///
-/// # Safety
-/// A nonnull pointer must be aligned and identify a readable NUL-terminated string.
-#[doc(hidden)]
-pub unsafe fn wide(value: *const u16) -> Option<String> {
-    (!value.is_null()).then(|| unsafe { U16CStr::from_ptr_str(value) }.to_string_lossy())
 }

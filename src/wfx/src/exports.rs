@@ -12,12 +12,12 @@
 /// The backend expression is evaluated on each call needing a backend. Use a
 /// lightweight adapter or shared place expression; construction must not initialize
 /// resources. Backend methods must not panic across the C ABI. Invoke once per plugin.
-/// Host callbacks are ignored; downloads interpret only the overwrite flag.
+/// Host callbacks are ignored; downloads support overwrite but reject resume and move.
 ///
 /// # Safety contracts
 ///
 /// Pointer and handle requirements are documented on the ABI implementations
-/// (`wide`, `first`, `next`, `find_close`, and `get_def_root_name`) in this
+/// (`abi::read_wide`, `first`, `next`, `find_close`, and `get_def_root_name`) in this
 /// crate's `support.rs`. The generated exports inherit those requirements: strings must
 /// be readable and NUL-terminated, UTF-16 pointers aligned, output buffers writable,
 /// and handles live and exclusively accessed until closed exactly once.
@@ -83,7 +83,8 @@ macro_rules! export {
             data: *mut $crate::abi::FindData,
         ) -> *mut ::std::ffi::c_void {
             let backend = &$backend;
-            let Some(path) = (unsafe { $crate::wide(path) }).filter(|_| !data.is_null()) else {
+            let Some(path) = (unsafe { $crate::abi::read_wide(path) }).filter(|_| !data.is_null())
+            else {
                 $crate::__tracing::error!("null WFX listing path or output buffer");
                 return $crate::abi::INVALID_HANDLE_VALUE;
             };
@@ -111,12 +112,18 @@ macro_rules! export {
             _remote_info: *mut $crate::abi::RemoteInfo,
         ) -> i32 {
             let backend = &$backend;
-            let (Some(remote), Some(local)) = (unsafe { $crate::wide(remote_name) }, unsafe {
-                $crate::wide(local_name)
-            }) else {
+            let (Some(remote), Some(local)) =
+                (unsafe { $crate::abi::read_wide(remote_name) }, unsafe {
+                    $crate::abi::read_wide(local_name)
+                })
+            else {
                 $crate::__tracing::error!("null WFX remote or local download path");
                 return $crate::FileError::NotFound.code();
             };
+            if copy_flags & ($crate::abi::FS_COPYFLAGS_RESUME | $crate::abi::FS_COPYFLAGS_MOVE) != 0
+            {
+                return $crate::abi::FS_FILE_NOTSUPPORTED;
+            }
             match $crate::FileSystem::get(
                 backend,
                 &remote,
