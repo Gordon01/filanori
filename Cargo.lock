@@ -2137,7 +2137,7 @@ dependencies = [
  "clap",
  "libloading",
  "serde_json",
- "tokio",
+ "wft-mock",
  "wfx",
  "widestring",
 ]
