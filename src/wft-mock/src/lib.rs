@@ -3,7 +3,8 @@
 //! [`Server`] keeps an in-memory storage and answers the HTTP API on a loopback
 //! port, reproducing the behavior recorded from a phone: a mutating call answers
 //! `200` even when it did nothing, an upload never replaces a file, a folder copy
-//! is shallow, and deleting moves items into a flat, visible trash.
+//! is shallow, an upload cut off mid-body keeps the bytes that arrived, and deleting
+//! moves items into a flat, visible trash.
 //! `tests/transcript.rs` replays a recording of the phone against the simulator.
 //!
 //! ```

@@ -11,6 +11,8 @@ pub(crate) struct Request {
     /// Header names are lowercased.
     pub headers: BTreeMap<String, String>,
     pub body: Vec<u8>,
+    /// False when the client hung up before sending the whole body.
+    pub complete: bool,
 }
 
 pub(crate) struct Response {
@@ -45,9 +47,10 @@ impl Response {
     }
 }
 
-/// Reads one request, or returns `None` when the client hangs up first.
+/// Reads one request, or returns `None` when the client hangs up before the headers end.
 ///
-/// A client that cancels an upload closes the connection mid-body, and no request exists then.
+/// A client that cancels an upload closes the connection mid-body; the request is then
+/// incomplete.
 pub(crate) fn read_request(stream: &mut impl Read) -> Option<Request> {
     let mut buffer = Vec::new();
     let head_end = loop {
@@ -78,16 +81,16 @@ pub(crate) fn read_request(stream: &mut impl Read) -> Option<Request> {
     let mut body = buffer.split_off(head_end + 4);
     while body.len() < length {
         let mut chunk = [0; 16 * 1024];
-        let read = stream.read(&mut chunk).ok()?;
-        if read == 0 {
-            return None;
+        match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(read) => body.extend_from_slice(&chunk[..read]),
         }
-        body.extend_from_slice(&chunk[..read]);
     }
     Some(Request {
         method,
         target,
         headers,
+        complete: body.len() >= length,
         body,
     })
 }
@@ -149,6 +152,8 @@ pub(crate) fn percent_decode(segment: &str) -> String {
 }
 
 /// Returns the `(filename, content)` of every file part of a `multipart/form-data` body.
+///
+/// In an incomplete body, the last part holds whatever arrived.
 pub(crate) fn multipart_files(request: &Request) -> Option<Vec<(String, Vec<u8>)>> {
     let content_type = request.headers.get("content-type")?;
     let boundary = content_type
@@ -165,9 +170,13 @@ pub(crate) fn multipart_files(request: &Request) -> Option<Vec<(String, Vec<u8>)
     // Every delimiter is followed by CRLF and a part, except the closing one, which ends in `--`.
     while body[cursor..].starts_with(b"\r\n") {
         let start = cursor + 2;
-        let end = start + find(&body[start..], &separator)?;
+        let end = match find(&body[start..], &separator) {
+            Some(end) => start + end,
+            None if !request.complete => body.len(),
+            None => return None,
+        };
         let part = &body[start..end];
-        cursor = end + separator.len();
+        cursor = (end + separator.len()).min(body.len());
 
         let split = find(part, b"\r\n\r\n")?;
         let head = String::from_utf8_lossy(&part[..split]);

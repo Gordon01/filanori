@@ -38,6 +38,9 @@ pub(crate) fn route(request: &Request, state: &mut State) -> Response {
 }
 
 fn api(method: &str, parts: &[String], request: &Request, state: &mut State) -> Response {
+    if !request.complete {
+        return Response::empty(400);
+    }
     let Some(endpoint) = parts.first().map(String::as_str) else {
         return Response::empty(404);
     };

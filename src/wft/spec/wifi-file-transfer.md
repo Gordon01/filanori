@@ -503,7 +503,10 @@ leading space and whatever folder was used, so it must not be parsed. A body
 that is not multipart returns `400` with the text
 `Upload interrupted: Failed to parse multipart: Content-Type should be multipart/* but it is {type}`,
 and a target of `/` returns
-`500 /r.txt: open failed: EROFS (Read-only file system)`. **(web UI)** The
+`500 /r.txt: open failed: EROFS (Read-only file system)`. When the client
+closes the connection mid-body, a body cut off after about 0.5 MB left no file,
+but one cut off after about 1.5 MB stayed under the target name with the bytes
+received, kept growing for about 0.5 s, and was still there 20 s later. **(web UI)** The
 browser reads status `401` as an expired session, `413` as too large, `403` as
 no permission, `404` as a missing folder, and `500` or above as a failed save,
 and recognizes the messages `no space left` and `upload interrupted`.
@@ -617,7 +620,9 @@ under `Overwrite::Fail` or moved to the trash under `Overwrite::Replace`. It
 then streams one multipart part of exactly `length` bytes, named per FR-035
 with the raw UTF-8 `name`, and requires the folder to list a file of that size
 afterwards. `progress` receives the bytes read so far, and `Break` ends the
-request with `Cancelled`. ([client], [upload])
+request with `Cancelled`. When the body fails or is cancelled, the client polls
+the folder for up to 2 s and moves the partial file of FR-035 to the trash, as
+a best effort. ([client], [upload])
 
 **FR-049 - Copy and move (client).** `copy_file` and `move_file` take a file
 and a destination folder and keep the name; `copy_dir` and `move_dir` take a
@@ -681,7 +686,7 @@ about 13 MB/s. A slow call does not delay other requests. ([observation])
   in the trash, a clash under `Overwrite::Fail` changes nothing, and a call the
   server ignored returns `NotApplied`.
 - **SC-012:** S11 ends an upload whose callback returns `Break` with `Cancelled`
-  and leaves no partial file on the observed phone.
+  and leaves no partial file in the target folder of the observed phone.
 - **SC-013:** The `wft-mock` simulator answers the recorded script of S3, S4,
   S5, S8, and S9 with the statuses, content types, ranges, and normalized
   bodies of the phone, step for step. ([transcript])
@@ -718,9 +723,9 @@ The write requirements were probed only inside a scratch folder, which was
 then deleted permanently, and the trash was emptied. Never run a request
 without a `path` against `stream-folder-zip` (FR-030). The client of FR-044
 through FR-049 was then run against the phone through an ignored test, which
-also found that a cancelled upload leaves no partial file, that an upload with
-an explicit part length works, and that raw UTF-8 names containing `#` and
-spaces are stored as sent.
+also found that an upload with an explicit part length works, and that raw
+UTF-8 names containing `#` and spaces are stored as sent. A cancelled upload
+left a partial file, as FR-035 describes.
 
 ```sh
 S=%2Fstorage%2Femulated%2F0%2FDownload%2Fscratch

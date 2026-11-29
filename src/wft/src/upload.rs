@@ -9,6 +9,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     task::{Context, Poll},
+    time::Duration,
 };
 
 use reqwest::{
@@ -21,6 +22,10 @@ use tracing::debug;
 
 use crate::ops::send;
 use crate::{EntryKind, Error, Overwrite, Result, Stat, Wft, path};
+
+/// How often and how long [`Wft::upload`] looks for the partial file of a failed upload.
+const PARTIAL_POLLS: u32 = 8;
+const PARTIAL_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 type Progress = Box<dyn FnMut(u64) -> ControlFlow<()> + Send>;
 
@@ -67,8 +72,9 @@ impl Wft {
     /// [`Overwrite::Replace`] first moves the existing file to the trash.
     ///
     /// The server answers `200 OK` whatever it did, so the result is checked with a
-    /// listing. Cancelling mid-transfer left no partial file on app 4.1.2; other
-    /// failures are unverified. With [`Overwrite::Replace`] the old file is already in
+    /// listing. App 4.1.2 keeps the bytes of an interrupted upload under the target
+    /// name, so after a cancellation or a failed body this moves any such file to the
+    /// trash, as a best effort. With [`Overwrite::Replace`] the old file is already in
     /// the trash by then.
     ///
     /// # Errors
@@ -124,8 +130,14 @@ impl Wft {
             .post(self.folder_url(&directory)?)
             .multipart(form);
         let reply = match send(request).await {
-            Err(_) if cancelled.load(Ordering::Relaxed) => return Err(Error::Cancelled),
-            result => result?,
+            Ok(reply) => reply,
+            Err(error) => {
+                self.discard_partial(&directory, name, &target).await;
+                if cancelled.load(Ordering::Relaxed) {
+                    return Err(Error::Cancelled);
+                }
+                return Err(error);
+            }
         };
         if reply.status != StatusCode::OK {
             return Err(reply.into_error());
@@ -140,6 +152,27 @@ impl Wft {
                 Ok(())
             }
             _ => Err(Error::NotApplied(target)),
+        }
+    }
+
+    /// Trashes the partial file an interrupted upload left; the target was free before.
+    ///
+    /// App 4.1.2 drops a short body but writes a longer one to disk, which can show
+    /// up a moment after the connection closed, so this polls for it briefly.
+    async fn discard_partial(&self, directory: &[&str], name: &str, target: &str) {
+        for _ in 0..PARTIAL_POLLS {
+            let listing = self.list(directory).await.map(|listing| listing.find(name));
+            if let Ok(Some(Stat {
+                kind: EntryKind::File,
+                ..
+            })) = listing
+            {
+                if let Err(error) = self.trash([target]).await {
+                    debug!(path = %target, %error, "could not trash a partial upload");
+                }
+                return;
+            }
+            tokio::time::sleep(PARTIAL_POLL_INTERVAL).await;
         }
     }
 }
