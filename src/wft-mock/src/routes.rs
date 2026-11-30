@@ -32,7 +32,7 @@ pub(crate) fn route(request: &Request, state: &mut State) -> Response {
         };
     }
     match method {
-        "GET" => download(&format!("/{}", segments.join("/")), request, state),
+        "GET" | "HEAD" => download(&format!("/{}", segments.join("/")), request, state),
         _ => Response::empty(404),
     }
 }

@@ -597,9 +597,11 @@ be created, trashed, or used as a folder source. ([client], [path])
 
 **FR-045 - Verified outcomes (client).** Because of FR-043, mutating calls list
 the affected folders and fail with `NotApplied` when the expected entry or size
-is absent. `stat(path)` lists the parent and returns `None` for a missing entry
-or parent; a listing whose error ends in `is not a directory` (FR-018) maps to
-`NotFound`. ([client], [ops])
+is absent. `stat(path)` sends FR-016 `HEAD` and lists `path` as a folder at the
+same time: a listing makes it a folder, `200 OK` a file of `Content-Length`
+bytes, and `404` with a failed listing `None`. It never lists the parent, which
+can take seconds (FR-051). A listing whose error ends in `is not a directory`
+(FR-018) maps to `NotFound`. ([client], [ops])
 
 **FR-046 - Streaming download (client).** `download(path, offset)` strips one
 leading slash and sends `GET`, with `Range: bytes={offset}-` when `offset` is
@@ -615,14 +617,14 @@ succeeds, `409` is `AlreadyExists` for a folder or a file, and `400 Parent folde
 and sends nothing for an empty list. `empty_trash()` posts FR-038 with
 `IS_SD_CARD=false`. ([client], [ops])
 
-**FR-048 - Upload (client).** `upload(directory, name, reader, length, overwrite, progress)` first lists the folder: a missing folder is `NotFound`,
-a folder named `name` is `IsDirectory`, and an existing file is `AlreadyExists`
+**FR-048 - Upload (client).** `upload(directory, name, reader, length, overwrite, progress)` first stats the
+target (FR-045): a folder named `name` is `IsDirectory`, and an existing file is `AlreadyExists`
 under `Overwrite::Fail` or moved to the trash under `Overwrite::Replace`. It
 then streams one multipart part of exactly `length` bytes, named per FR-035
-with the raw UTF-8 `name`, and requires the folder to list a file of that size
-afterwards. `progress` receives the bytes read so far, and `Break` ends the
+with the raw UTF-8 `name`, and requires the target to stat as a file of that
+size afterwards. A missing folder is created by the server. `progress` receives the bytes read so far, and `Break` ends the
 request with `Cancelled`. When the body fails or is cancelled, the client polls
-the folder for up to 2 s and moves the partial file of FR-035 to the trash, as
+the target for up to 2 s and moves the partial file of FR-035 to the trash, as
 a best effort. ([client], [upload])
 
 **FR-049 - Copy and move (client).** `copy_file` and `move_file` take a file
@@ -645,7 +647,8 @@ exceeds 16 MiB. ([client], [info])
 ### Performance
 
 **FR-051 - Latency (observed).** Over Wi-Fi 5 with a 6 ms round trip, most
-endpoints answer in 10 to 20 ms and a listing adds about 0.2 ms per entry.
+endpoints answer in 10 to 20 ms and a listing adds about 0.2 ms per entry, but
+a camera folder of 5462 files took 8.3 s to list, about 1.5 ms per entry.
 `get-storage-details` takes 1.7 to 3.1 s, so `Wft::new` avoids it. Bulk operations cost per item: about 30 ms per path for copy, move,
 and delete, about 7 ms per file to trash a folder, and about 17 ms per file to
 empty the trash, so 1000 files took 7 s and 18 s. A single upload or download

@@ -1,7 +1,7 @@
 //! Folder creation, trash, and metadata lookups, plus helpers shared by writes.
 
 use bytes::Bytes;
-use reqwest::{Method, StatusCode, Url};
+use reqwest::{Method, StatusCode, Url, header};
 use serde::Serialize;
 use tracing::debug;
 
@@ -34,14 +34,6 @@ impl Reply {
     }
 }
 
-pub(crate) async fn send(request: reqwest::RequestBuilder) -> Result<Reply> {
-    let response = request.send().await?;
-    let url = response.url().clone();
-    let status = response.status();
-    let body = response.bytes().await?;
-    Ok(Reply { url, status, body })
-}
-
 /// JSON body shared by `delete-files`, `copy-files`, and `move-files`.
 #[derive(Serialize)]
 pub(crate) struct FileOperation<'a> {
@@ -49,6 +41,14 @@ pub(crate) struct FileOperation<'a> {
     pub(crate) file_paths: &'a [String],
     #[serde(rename = "destinationPath", skip_serializing_if = "Option::is_none")]
     pub(crate) destination_path: Option<&'a str>,
+}
+
+pub(crate) async fn send(request: reqwest::RequestBuilder) -> Result<Reply> {
+    let response = request.send().await?;
+    let url = response.url().clone();
+    let status = response.status();
+    let body = response.bytes().await?;
+    Ok(Reply { url, status, body })
 }
 
 impl Wft {
@@ -156,19 +156,35 @@ impl Wft {
         }
     }
 
-    /// Looks up a file or folder by listing its parent.
+    /// Looks up a file or folder without listing its parent, which can take seconds.
     ///
-    /// Returns `None` when the entry or its parent does not exist.
+    /// Sends `HEAD` for a file and lists the path as a folder at the same time, so a
+    /// folder costs a listing of its own contents. Returns `None` when nothing exists.
     pub async fn stat(&self, path: impl AsRef<str>) -> Result<Option<Stat>> {
         let path = path.as_ref();
         let segments = path::segments(path)?;
-        let Some((name, parent)) = segments.split_last() else {
+        if segments.is_empty() {
             return Err(Error::InvalidPath(path.to_owned()));
-        };
-        match self.list(parent).await {
-            Ok(directory) => Ok(directory.find(name)),
-            Err(Error::NotFound(_)) => Ok(None),
-            Err(error) => Err(error),
+        }
+        let absolute = self.absolute(&segments);
+        let url = self.url(&absolute[1..].split('/').collect::<Vec<_>>())?;
+        let (head, listing) =
+            tokio::join!(self.client.head(url.clone()).send(), self.list(&segments));
+        match listing {
+            Ok(_) => return Ok(Some(Stat::Directory)),
+            Err(Error::NotFound(_)) => {}
+            Err(error) => return Err(error),
+        }
+        let head = head?;
+        match head.status() {
+            StatusCode::OK => head
+                .headers()
+                .get(header::CONTENT_LENGTH)
+                .and_then(|value| value.to_str().ok()?.parse().ok())
+                .map(|size| Some(Stat::File { size }))
+                .ok_or_else(|| Error::UnexpectedResponse(format!("no file size for {path}"))),
+            StatusCode::NOT_FOUND => Ok(None),
+            status => Err(http_status_error(&url, status, b"")),
         }
     }
 

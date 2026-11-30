@@ -71,10 +71,11 @@ async fn workflow(wft: &Wft) -> wft::Result<()> {
         wft.mkdir(format!("{SCRATCH}/none/child")).await,
         Err(Error::NotFound(_))
     ));
-    assert!(matches!(
-        upload(wft, &format!("{SCRATCH}/none"), "a", b"a", Overwrite::Fail).await,
-        Err(Error::NotFound(_))
-    ));
+    upload(wft, &format!("{SCRATCH}/new"), "a", b"a", Overwrite::Fail).await?;
+    assert_eq!(
+        wft.stat(format!("{SCRATCH}/new/a")).await?,
+        Some(Stat::File { size: 1 })
+    );
 
     let name = "wftr-файл ✓ #1.txt";
     let path = format!("{SCRATCH}/{name}");
@@ -304,6 +305,35 @@ async fn a_copy_or_move_the_server_ignored_is_not_applied() {
     assert!(matches!(copy, Err(Error::NotApplied(path)) if path == "b/x.txt"));
     let moved = wft.move_file("a/x.txt", "b", Overwrite::Fail).await;
     assert!(matches!(moved, Err(Error::NotApplied(_))));
+}
+
+#[tokio::test]
+async fn uploads_check_the_target_without_listing_its_folder() {
+    let server = Server::start();
+    let wft = connect(&server).await;
+    let put = |overwrite| {
+        wft.upload(
+            "Download",
+            "a",
+            Cursor::new(b"x".to_vec()),
+            1,
+            overwrite,
+            |_| ControlFlow::Continue(()),
+        )
+    };
+    put(Overwrite::Fail).await.unwrap();
+    assert!(matches!(
+        put(Overwrite::Fail).await,
+        Err(Error::AlreadyExists(_))
+    ));
+    put(Overwrite::Replace).await.unwrap();
+    let folder = format!("GET /api/directory{}", absolute(&wft, "Download"));
+    let requests = server.take_requests();
+    assert!(
+        requests.iter().all(|request| *request != folder),
+        "{requests:#?}"
+    );
+    assert!(requests.iter().any(|request| request.starts_with("HEAD ")));
 }
 
 #[tokio::test]

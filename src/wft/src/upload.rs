@@ -26,7 +26,6 @@ use crate::{Error, Overwrite, Result, Stat, Wft, path};
 /// How often and how long [`Wft::upload`] looks for the partial file of a failed upload.
 const PARTIAL_POLLS: u32 = 8;
 const PARTIAL_POLL_INTERVAL: Duration = Duration::from_millis(250);
-
 type Progress = Box<dyn FnMut(u64) -> ControlFlow<()> + Send>;
 
 /// Reports the bytes read to a callback and fails the read when it breaks.
@@ -64,22 +63,23 @@ impl<R: AsyncRead + Unpin> AsyncRead for ProgressReader<R> {
 }
 
 impl Wft {
-    /// Uploads `length` bytes from `reader` as a file named `name` in an existing folder.
+    /// Uploads `length` bytes from `reader` as a file named `name` in a folder.
     ///
-    /// `directory` is relative to the selected storage root. `progress` receives the
+    /// `directory` is relative to the selected storage root; the server creates it
+    /// when missing. `progress` receives the
     /// total bytes read so far; return [`ControlFlow::Break`] to cancel with
     /// [`Error::Cancelled`]. The server never replaces a file, so
     /// [`Overwrite::Replace`] first moves the existing file to the trash.
     ///
-    /// The server answers `200 OK` whatever it did, so the result is checked with a
-    /// listing. App 4.1.2 keeps the bytes of an interrupted upload under the target
+    /// The server answers `200 OK` whatever it did, so the result is checked with
+    /// [`Self::stat`], which stays fast in folders that take seconds to list. App 4.1.2 keeps the bytes of an interrupted upload under the target
     /// name, so after a cancellation or a failed body this moves any such file to the
     /// trash, as a best effort. With [`Overwrite::Replace`] the old file is already in
     /// the trash by then.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::NotFound`] for a missing folder, [`Error::AlreadyExists`]
+    /// Returns [`Error::IsDirectory`] when `name` is a folder, [`Error::AlreadyExists`]
     /// for a clash under [`Overwrite::Fail`], and [`Error::NotApplied`] when the
     /// uploaded file is absent or has another size afterwards.
     pub async fn upload<R>(
@@ -103,7 +103,7 @@ impl Wft {
             .collect::<Vec<_>>()
             .join("/");
 
-        match self.list(&directory).await?.find(name) {
+        match self.stat(&target).await? {
             None => {}
             Some(Stat::Directory) => return Err(Error::IsDirectory(target)),
             Some(_) if overwrite == Overwrite::Fail => return Err(Error::AlreadyExists(target)),
@@ -129,7 +129,7 @@ impl Wft {
         let reply = match send(request).await {
             Ok(reply) => reply,
             Err(error) => {
-                self.discard_partial(&directory, name, &target).await;
+                self.discard_partial(&target).await;
                 if cancelled.load(Ordering::Relaxed) {
                     return Err(Error::Cancelled);
                 }
@@ -140,7 +140,7 @@ impl Wft {
             return Err(reply.into_error());
         }
 
-        match self.list(&directory).await?.find(name) {
+        match self.stat(&target).await? {
             Some(Stat::File { size }) if size == length => {
                 debug!(path = %target, length, "uploaded file");
                 Ok(())
@@ -153,10 +153,9 @@ impl Wft {
     ///
     /// App 4.1.2 drops a short body but writes a longer one to disk, which can show
     /// up a moment after the connection closed, so this polls for it briefly.
-    async fn discard_partial(&self, directory: &[&str], name: &str, target: &str) {
+    async fn discard_partial(&self, target: &str) {
         for _ in 0..PARTIAL_POLLS {
-            let listing = self.list(directory).await.map(|listing| listing.find(name));
-            if let Ok(Some(Stat::File { .. })) = listing {
+            if let Ok(Some(Stat::File { .. })) = self.stat(target).await {
                 if let Err(error) = self.trash([target]).await {
                     debug!(path = %target, %error, "could not trash a partial upload");
                 }

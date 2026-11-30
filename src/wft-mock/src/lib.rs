@@ -182,5 +182,5 @@ fn serve(mut stream: TcpStream, shared: &Shared) {
         routes::route(&request, &mut state)
     };
     // The client may have gone, as when it cancels a download.
-    let _ = http::write_response(&mut stream, &response);
+    let _ = http::write_response(&mut stream, &response, request.method == "HEAD");
 }

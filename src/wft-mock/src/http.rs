@@ -95,7 +95,12 @@ pub(crate) fn read_request(stream: &mut impl Read) -> Option<Request> {
     })
 }
 
-pub(crate) fn write_response(stream: &mut impl Write, response: &Response) -> io::Result<()> {
+/// Writes `response`, leaving out the body for a `HEAD` request.
+pub(crate) fn write_response(
+    stream: &mut impl Write,
+    response: &Response,
+    head_only: bool,
+) -> io::Result<()> {
     let mut head = format!(
         "HTTP/1.1 {} {}\r\nContent-Length: {}\r\nConnection: close\r\n",
         response.status,
@@ -107,7 +112,9 @@ pub(crate) fn write_response(stream: &mut impl Write, response: &Response) -> io
     }
     head.push_str("\r\n");
     stream.write_all(head.as_bytes())?;
-    stream.write_all(&response.body)?;
+    if !head_only {
+        stream.write_all(&response.body)?;
+    }
     stream.flush()
 }
 
