@@ -30,6 +30,13 @@ pub use discovery::{DiscoveredServer, discover};
 
 /// Largest `/api/ping` response body accepted before validation.
 const MAX_PING_BODY: usize = 64;
+/// Time allowed to open a TCP connection to the server.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Longest silence allowed while waiting for a response or its next chunk.
+///
+/// Slow endpoints answer within seconds: storage details take about 5 s, and
+/// emptying a trash of 1000 files about 18 s.
+const READ_TIMEOUT: Duration = Duration::from_secs(60);
 /// Trash folder relative to the internal storage root, see [`TrashPaths::root`].
 const TRASH: &str = "/.FileTransfer/.Trash";
 
@@ -38,6 +45,8 @@ const TRASH: &str = "/.FileTransfer/.Trash";
 pub struct Wft {
     address: SocketAddr,
     client: reqwest::Client,
+    /// Client without [`READ_TIMEOUT`], which would otherwise bound the whole upload body.
+    upload_client: reqwest::Client,
     root: String,
 }
 
@@ -48,7 +57,8 @@ impl Wft {
     /// only fetched by [`Self::storages`] and [`Self::select_storage`].
     pub async fn new(address: SocketAddr) -> Result<Self> {
         debug!(%address, "Pinging WFT server");
-        let client = reqwest::Client::builder().build()?;
+        let builder = || reqwest::Client::builder().connect_timeout(CONNECT_TIMEOUT);
+        let client = builder().read_timeout(READ_TIMEOUT).build()?;
         let (_, trash) = tokio::try_join!(
             ping(&client, address),
             Self::get_json::<TrashPaths>(
@@ -64,6 +74,7 @@ impl Wft {
         Ok(Self {
             address,
             client,
+            upload_client: builder().build()?,
             root,
         })
     }
@@ -356,5 +367,22 @@ mod tests {
             validate_ping(&url, StatusCode::OK, b"not pong"),
             Err(Error::UnexpectedPingResponse(body)) if body == "not pong"
         ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_server_times_out() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let _accept = tokio::spawn(async move {
+            let mut connections = Vec::new();
+            loop {
+                connections.push(listener.accept().await);
+            }
+        });
+        let error = Wft::new(address).await.unwrap_err();
+        assert!(
+            matches!(&error, Error::NetworkFailure(error) if error.is_timeout()),
+            "{error:?}"
+        );
     }
 }

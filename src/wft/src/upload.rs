@@ -126,7 +126,7 @@ impl Wft {
         // The server stores the part's file name as sent, so it must stay raw UTF-8.
         let form = Form::new().part("file", part).percent_encode_noop();
         let request = self
-            .client
+            .upload_client
             .post(self.folder_url(&directory)?)
             .multipart(form);
         let reply = match send(request).await {
