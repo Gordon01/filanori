@@ -13,8 +13,9 @@ use std::{
     },
     time::Duration,
 };
+use tokio::io::AsyncRead;
 use tracing::info;
-use wft::{Error as WftError, Overwrite};
+use wft::{EntryKind, Error as WftError, Overwrite, Wft};
 use wfx::{FileError, HostCallbacks, TransferOptions};
 
 /// Interval at which upload progress is passed to the host.
@@ -96,8 +97,7 @@ impl Plugin {
         let exclusive = !options.overwrite && !options.resume;
 
         let client = self.client(remote.address)?;
-        let root = &client.storages().selected_root().root_path;
-        let device_path = format!("{}/{}", root.trim_end_matches('/'), remote.path);
+        let device_path = absolute(&client, &remote.path);
         let mut progress = self.progress(remote_name, &local.to_string_lossy());
         self.runtime.block_on(async {
             let mut download = match client.download(&device_path, resume_from).await {
@@ -154,51 +154,120 @@ impl Plugin {
         } else {
             Overwrite::Fail
         };
-        let (directory, name) = remote.split_name();
-
         let client = self.client(remote.address)?;
         let mut progress = self.progress(&local.to_string_lossy(), remote_name);
-        let sent = Arc::new(AtomicU64::new(0));
-        let cancelled = Arc::new(AtomicBool::new(false));
         self.runtime.block_on(async {
-            // The body is read on runtime threads, but the host must be called from this one.
-            let observe = {
-                let (sent, cancelled) = (Arc::clone(&sent), Arc::clone(&cancelled));
-                move |bytes| {
-                    sent.store(bytes, Ordering::Relaxed);
-                    if cancelled.load(Ordering::Relaxed) {
-                        ControlFlow::Break(())
-                    } else {
-                        ControlFlow::Continue(())
-                    }
-                }
-            };
-            let upload = client.upload(
-                directory,
-                name,
-                tokio::fs::File::from_std(file),
-                length,
-                overwrite,
-                observe,
-            );
-            tokio::pin!(upload);
-            let mut ticker = tokio::time::interval(UPLOAD_REPORT_INTERVAL);
-            let result = loop {
-                tokio::select! {
-                    result = &mut upload => break result,
-                    _ = ticker.tick() => {
-                        if progress.report(sent.load(Ordering::Relaxed), Some(length)).is_break() {
-                            cancelled.store(true, Ordering::Relaxed);
-                        }
-                    }
-                }
-            };
-            result.map_err(Error::modify)?;
-            _ = progress.report(length, Some(length));
+            let file = tokio::fs::File::from_std(file);
+            upload(&client, remote, file, length, overwrite, &mut progress).await?;
             info!(size = length, "uploaded WFT file");
             Ok(())
         })
     }
+
+    /// Streams a device file to another device, then trashes the source for a move.
+    ///
+    /// The bytes pass through memory only, and the target may have another name.
+    pub(crate) fn relay(
+        &self,
+        (old, old_name): (&DevicePath, &str),
+        (new, new_name): (&DevicePath, &str),
+        is_move: bool,
+        overwrite: bool,
+    ) -> Result<(), Error> {
+        let _span = tracing::info_span!(
+            "relay",
+            from = %old.address,
+            old = %old.path,
+            to = %new.address,
+            new = %new.path,
+            is_move,
+            overwrite
+        )
+        .entered();
+        let overwrite = if overwrite {
+            Overwrite::Replace
+        } else {
+            Overwrite::Fail
+        };
+        let source = self.client(old.address)?;
+        let target = self.client(new.address)?;
+        let mut progress = self.progress(old_name, new_name);
+        self.runtime.block_on(async {
+            let stat = source
+                .stat(&old.path)
+                .await
+                .map_err(Error::from)?
+                .ok_or(Error::NotFound)?;
+            if stat.kind == EntryKind::Directory {
+                // The host creates the directory and relays its files one by one.
+                return Err(Error::Operation(FileError::Unsupported));
+            }
+            let length = stat.entry.size;
+            let download = source.download(absolute(&source, &old.path), 0).await?;
+            upload(
+                &target,
+                new,
+                download.into_reader(),
+                length,
+                overwrite,
+                &mut progress,
+            )
+            .await?;
+            if is_move {
+                source.trash([&old.path]).await.map_err(Error::modify)?;
+            }
+            info!(size = length, "relayed WFT file");
+            Ok(())
+        })
+    }
+}
+
+/// The server path of a storage-relative device path, as [`Wft::download`] expects.
+fn absolute(client: &Wft, path: &str) -> String {
+    let root = &client.storages().selected_root().root_path;
+    format!("{}/{path}", root.trim_end_matches('/'))
+}
+
+/// Uploads `length` bytes from `reader` to `remote`, reporting progress from this thread.
+async fn upload(
+    client: &Wft,
+    remote: &DevicePath,
+    reader: impl AsyncRead + Send + Unpin + 'static,
+    length: u64,
+    overwrite: Overwrite,
+    progress: &mut Progress,
+) -> Result<(), Error> {
+    let (directory, name) = remote.split_name();
+    let sent = Arc::new(AtomicU64::new(0));
+    let cancelled = Arc::new(AtomicBool::new(false));
+    // The body is read on runtime threads, but the host must be called from this one.
+    let observe = {
+        let (sent, cancelled) = (Arc::clone(&sent), Arc::clone(&cancelled));
+        move |bytes| {
+            sent.store(bytes, Ordering::Relaxed);
+            if cancelled.load(Ordering::Relaxed) {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        }
+    };
+    let upload = client.upload(directory, name, reader, length, overwrite, observe);
+    tokio::pin!(upload);
+    let mut ticker = tokio::time::interval(UPLOAD_REPORT_INTERVAL);
+    let result = loop {
+        tokio::select! {
+            result = &mut upload => break result,
+            _ = ticker.tick() => {
+                if progress.report(sent.load(Ordering::Relaxed), Some(length)).is_break() {
+                    cancelled.store(true, Ordering::Relaxed);
+                }
+            }
+        }
+    };
+    result.map_err(Error::modify)?;
+    _ = progress.report(length, Some(length));
+    Ok(())
 }
 
 /// Opens the download target, positioned at `offset` for a resumed download.

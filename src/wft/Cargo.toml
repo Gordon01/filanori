@@ -12,6 +12,7 @@ categories = ["network-programming"]
 
 [dependencies]
 bytes.workspace = true
+futures-util.workspace = true
 readable.workspace = true
 mdns-sd.workspace = true
 reqwest.workspace = true

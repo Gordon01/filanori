@@ -274,9 +274,10 @@ impl Plugin {
         })
     }
 
-    /// Copies or moves a device entry into another device directory, keeping its name.
+    /// Copies or moves a device entry into another directory of the same device, keeping its name.
     ///
     /// A directory can also be renamed, because its contents are moved one by one.
+    /// See [`Self::relay`] for transfers between devices.
     pub(crate) fn rename(
         &self,
         old: &DevicePath,

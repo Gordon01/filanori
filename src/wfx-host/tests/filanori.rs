@@ -324,6 +324,68 @@ fn directories_are_moved_whole_and_renamed_but_files_are_not() {
 }
 
 #[test]
+fn files_and_directories_are_relayed_between_devices() {
+    let (a, b) = (Server::start(), Server::start());
+    a.add_file("A/tree/inner/leaf.txt", b"leaf");
+    a.add_file("A/x.txt", b"new");
+    b.add_file("B/x.txt", b"old");
+    let ui = Arc::new(ScriptedFrontend::new());
+    let source = open_with(ui.clone());
+    let (root_a, root_b) = (root(&a), root(&b));
+    let from = format!("{root_a}/A/");
+    let target = format!("{root_b}/B/");
+    let files = Files::new(&from, vec![find(&source, &from, "x.txt")]);
+    let options = TransferOptions::default();
+
+    // The target exists, so the host asks; the unanswered default skips.
+    assert_eq!(source.copy(&files, &target, options), Ok(FS_FILE_OK));
+    assert_eq!(b.file("B/x.txt").as_deref(), Some(&b"old"[..]));
+
+    ui.push_conflict(Decision::Overwrite);
+    assert_eq!(source.copy(&files, &target, options), Ok(FS_FILE_OK));
+    assert_eq!(b.file("B/x.txt").as_deref(), Some(&b"new"[..]));
+    assert_eq!(b.trash_names(), ["x.txt"]);
+    assert!(progress(&ui).iter().any(|(percent, _)| *percent == 100));
+
+    let tree = Files::new(&from, vec![find(&source, &from, "tree")]);
+    assert_eq!(source.move_files(&tree, &target, options), Ok(FS_FILE_OK));
+    assert_eq!(
+        b.file("B/tree/inner/leaf.txt").as_deref(),
+        Some(&b"leaf"[..])
+    );
+    assert_eq!(a.file_names(), ["A/x.txt"]);
+    assert_eq!(a.trash_names(), ["inner", "leaf.txt", "tree"]);
+
+    let mut info = File::regular("/", "x", 0).remote_info();
+    let module = source.module();
+    let renamed = format!("{root_b}/B/y.txt");
+    let result = module.ren_mov_file(&format!("{from}x.txt"), &renamed, true, false, &mut info);
+    assert_eq!(result, FS_FILE_OK);
+    assert_eq!(b.file("B/y.txt").as_deref(), Some(&b"new"[..]));
+    assert!(a.file("A/x.txt").is_none());
+}
+
+#[test]
+fn a_progress_stop_aborts_a_relay_and_stores_nothing() {
+    let (a, b) = (Server::start(), Server::start());
+    a.add_file("A/big.bin", &[b'x'; 1 << 20]);
+    b.add_dir("B");
+    let ui = Arc::new(ScriptedFrontend::new());
+    let source = open_with(ui.clone());
+    let from = format!("{}/A/", root(&a));
+    let files = Files::new(&from, vec![find(&source, &from, "big.bin")]);
+
+    ui.push_progress(Flow::Stop);
+    let target = format!("{}/B/", root(&b));
+    assert_eq!(
+        source.move_files(&files, &target, TransferOptions::default()),
+        Err(OpError::Aborted)
+    );
+    assert!(b.file_names().is_empty());
+    assert_eq!(a.file_names(), ["A/big.bin"]);
+}
+
+#[test]
 fn delete_moves_files_to_the_trash_and_removes_empty_directories() {
     let device = Server::start();
     device.add_file("A/tree/leaf.txt", b"leaf");

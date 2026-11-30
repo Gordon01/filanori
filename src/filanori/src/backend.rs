@@ -85,8 +85,14 @@ impl FileSystem for Backend {
         overwrite: bool,
         _info: Option<&RemoteInfo>,
     ) -> Result<(), Error> {
-        let (old, new) = (device_entry(old, "rename")?, device_entry(new, "rename")?);
-        with_plugin(|plugin| plugin.rename(&old, &new, is_move, overwrite))
+        let (old_device, new_device) = (device_entry(old, "rename")?, device_entry(new, "rename")?);
+        with_plugin(|plugin| {
+            if old_device.address == new_device.address {
+                plugin.rename(&old_device, &new_device, is_move, overwrite)
+            } else {
+                plugin.relay((&old_device, old), (&new_device, new), is_move, overwrite)
+            }
+        })
     }
 
     fn mkdir(&self, path: &str) -> Result<(), Error> {

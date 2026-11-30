@@ -1,7 +1,12 @@
 //! Streaming and resumable downloads.
 
+use std::io;
+
 use bytes::Bytes;
+use futures_util::TryStreamExt;
 use reqwest::{StatusCode, header};
+use tokio::io::AsyncRead;
+use tokio_util::io::StreamReader;
 
 use crate::{ApiErrorResponse, Error, Result, Wft, http_status_error};
 
@@ -29,6 +34,11 @@ impl Download {
     /// Reads the next chunk, or `None` at the end of the file.
     pub async fn chunk(&mut self) -> Result<Option<Bytes>> {
         Ok(self.response.chunk().await?)
+    }
+
+    /// Converts the remaining body into a reader, such as an [`Wft::upload`] source.
+    pub fn into_reader(self) -> impl AsyncRead + Send + Unpin + 'static {
+        StreamReader::new(self.response.bytes_stream().map_err(io::Error::other))
     }
 }
 
