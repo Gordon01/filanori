@@ -10,7 +10,7 @@ use tokio::{
     task::JoinSet,
     time::{Instant, timeout_at},
 };
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 const SERVICE_TYPE: &str = "_http._tcp.local.";
 const MAX_CANDIDATES: usize = 8;
@@ -52,7 +52,7 @@ async fn verify(
                 crate::ping(&client, candidate.address)
                     .await
                     .inspect_err(|error| {
-                        debug!(address = %candidate.address, %error, "discarding mDNS candidate");
+                        info!(address = %candidate.address, %error, "discarding mDNS candidate");
                     })
                     .is_ok()
                     .then_some(candidate)
@@ -85,11 +85,23 @@ async fn collect_candidates(
 ) -> Result<Vec<DiscoveredServer>, Error> {
     let receiver = daemon.browse(SERVICE_TYPE).map_err(discovery_error)?;
     let mut candidates = BTreeMap::new();
+    let (mut found, mut resolved) = (0_usize, 0_usize);
     while let Ok(event) = timeout_at(deadline, receiver.recv_async()).await {
-        let ServiceEvent::ServiceResolved(service) = event.map_err(discovery_error)? else {
-            continue;
+        let service = match event.map_err(discovery_error)? {
+            ServiceEvent::ServiceFound(_, fullname) => {
+                found += 1;
+                debug!(%fullname, "mDNS service found");
+                continue;
+            }
+            ServiceEvent::ServiceResolved(service) => service,
+            _ => continue,
         };
+        resolved += 1;
         let Some(name) = wft_instance_name(service.get_fullname()) else {
+            debug!(
+                fullname = service.get_fullname(),
+                "ignoring non-WFT mDNS service"
+            );
             continue;
         };
         for ip in service
@@ -105,6 +117,12 @@ async fn collect_candidates(
             candidates.entry(address).or_insert_with(|| name.clone());
         }
     }
+    info!(
+        found,
+        resolved,
+        candidates = candidates.len(),
+        "mDNS browse finished"
+    );
     Ok(candidates
         .into_iter()
         .map(|(address, name)| DiscoveredServer { name, address })

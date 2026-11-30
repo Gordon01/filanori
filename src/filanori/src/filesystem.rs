@@ -14,7 +14,7 @@ use std::{
         Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard,
     },
     thread::{self, JoinHandle},
-    time::{Duration, UNIX_EPOCH},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 use tokio::runtime::Runtime;
 use tracing::{error, info};
@@ -25,6 +25,10 @@ use wfx::{Entry, FileError, HostCallbacks, Metadata, abi::FileTime};
 pub const ROOT_NAME: &str = "Filanori";
 /// Time budget for one background device discovery.
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(2);
+/// Extra wait for the discovery worker to stop its mDNS daemon.
+const DISCOVERY_WAIT_SLACK: Duration = Duration::from_secs(1);
+/// Interval between checks of a discovery the host listing waits for.
+const DISCOVERY_POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// A filesystem operation or plugin initialization failure.
 #[derive(Debug)]
 pub enum Error {
@@ -137,6 +141,18 @@ impl PluginSlot {
             Self::Finalized => Err(Error::Plugin("plugin has been finalized".into())),
         }
     }
+}
+
+/// Formats an error with its sources, which carry the OS reason for network failures.
+fn error_chain(error: &dyn std::error::Error) -> String {
+    let mut message = error.to_string();
+    let mut source = error.source();
+    while let Some(error) = source {
+        message.push_str(": ");
+        message.push_str(&error.to_string());
+        source = error.source();
+    }
+    message
 }
 
 /// Locks a mutex, recovering the data if a previous holder panicked.
@@ -345,11 +361,19 @@ impl Plugin {
     }
 
     /// Lists discovered and connected devices, starting discovery inside a root list scope.
+    ///
+    /// The host cannot be asked to refresh later, so a listing without known devices waits for
+    /// the running discovery instead of returning an empty list.
     fn root_entries(&self) -> Vec<Entry> {
         let mut servers: BTreeMap<_, _> = {
             let mut state = lock(&self.discovery);
             if state.root_listing_depth > 0 && !state.is_running() {
                 self.start_discovery(&mut state);
+            }
+            if state.snapshot.is_empty() && state.is_running() {
+                drop(state);
+                self.wait_for_discovery();
+                state = lock(&self.discovery);
             }
             state
                 .snapshot
@@ -369,6 +393,14 @@ impl Plugin {
                 ))
             })
             .collect()
+    }
+
+    /// Polls the discovery worker until it finishes or its time budget, with shutdown slack, ends.
+    fn wait_for_discovery(&self) {
+        let deadline = Instant::now() + DISCOVERY_TIMEOUT + DISCOVERY_WAIT_SLACK;
+        while lock(&self.discovery).is_running() && Instant::now() < deadline {
+            thread::sleep(DISCOVERY_POLL_INTERVAL);
+        }
     }
 
     /// Replaces a finished worker with a new background discovery.
@@ -434,10 +466,12 @@ impl Plugin {
             return Ok(Arc::clone(client));
         }
         info!(%address, "connecting to WFT device");
-        let client = self
-            .runtime
-            .block_on(Wft::new(address))
-            .map_err(|error| Error::Plugin(format!("connect to WFT device {address}: {error}")))?;
+        let client = self.runtime.block_on(Wft::new(address)).map_err(|error| {
+            Error::Plugin(format!(
+                "connect to WFT device {address}: {}",
+                error_chain(&error)
+            ))
+        })?;
         info!(%address, root = %client.root(), "connected to WFT device");
         let client = Arc::new(client);
         clients.insert(address, Arc::clone(&client));
