@@ -15,7 +15,7 @@ use std::{
 };
 use tokio::io::AsyncRead;
 use tracing::info;
-use wft::{EntryKind, Error as WftError, Overwrite, Wft};
+use wft::{Error as WftError, Overwrite, Stat, Wft};
 use wfx::{FileError, HostCallbacks, TransferOptions};
 
 /// Interval at which upload progress is passed to the host.
@@ -193,16 +193,12 @@ impl Plugin {
         let target = self.client(new.address)?;
         let mut progress = self.progress(old_name, new_name);
         self.runtime.block_on(async {
-            let stat = source
-                .stat(&old.path)
-                .await
-                .map_err(Error::from)?
-                .ok_or(Error::NotFound)?;
-            if stat.kind == EntryKind::Directory {
+            let length = match source.stat(&old.path).await.map_err(Error::from)? {
+                None => return Err(Error::NotFound),
                 // The host creates the directory and relays its files one by one.
-                return Err(Error::Operation(FileError::Unsupported));
-            }
-            let length = stat.entry.size;
+                Some(Stat::Directory) => return Err(Error::Operation(FileError::Unsupported)),
+                Some(Stat::File { size }) => size,
+            };
             let download = source.download(absolute(&source, &old.path), 0).await?;
             upload(
                 &target,

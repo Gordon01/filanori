@@ -7,7 +7,7 @@
 
 use std::{io::Cursor, net::SocketAddr, ops::ControlFlow};
 
-use wft::{EntryKind, Error, Overwrite, Wft};
+use wft::{Error, Overwrite, Stat, Wft};
 use wft_mock::Server;
 
 const PREFIX: &str = "wftr-";
@@ -82,10 +82,11 @@ async fn workflow(wft: &Wft) -> wft::Result<()> {
     upload(wft, SCRATCH, name, &content, Overwrite::Fail).await?;
     assert_eq!(download(wft, &path, 0).await?, content);
     assert_eq!(download(wft, &path, 1000).await?, content[1000..]);
-    let stat = wft.stat(&path).await?.expect("uploaded");
     assert_eq!(
-        (stat.kind, stat.entry.size),
-        (EntryKind::File, content.len() as u64)
+        wft.stat(&path).await?,
+        Some(Stat::File {
+            size: content.len() as u64
+        })
     );
     assert!(matches!(
         upload(wft, SCRATCH, name, b"x", Overwrite::Fail).await,

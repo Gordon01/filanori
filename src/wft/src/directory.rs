@@ -14,17 +14,12 @@ pub struct Directory {
 impl Directory {
     /// Finds a child by its exact name, preferring a directory over a file.
     pub fn find(&self, name: &str) -> Option<Stat> {
-        let found = |entries: &[Entry], kind| {
-            entries
-                .iter()
-                .find(|entry| entry.name == name)
-                .map(|entry| Stat {
-                    kind,
-                    entry: entry.clone(),
-                })
-        };
-        found(&self.directories, EntryKind::Directory)
-            .or_else(|| found(&self.files, EntryKind::File))
+        if self.directories.iter().any(|entry| entry.name == name) {
+            return Some(Stat::Directory);
+        }
+        (self.files.iter())
+            .find(|entry| entry.name == name)
+            .map(|entry| Stat::File { size: entry.size })
     }
 }
 
@@ -43,20 +38,11 @@ pub struct Entry {
     pub extension: String,
 }
 
-/// Whether an [`Entry`] is a file or a directory.
+/// Whether a path is a file or a directory, returned by [`Wft::stat`](crate::Wft::stat).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum EntryKind {
-    /// A regular file.
-    File,
+pub enum Stat {
+    /// A regular file of `size` bytes.
+    File { size: u64 },
     /// A directory.
     Directory,
-}
-
-/// An [`Entry`] together with its kind, returned by [`Wft::stat`](crate::Wft::stat).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Stat {
-    /// Whether the entry is a file or a directory.
-    pub kind: EntryKind,
-    /// The listing entry.
-    pub entry: Entry,
 }

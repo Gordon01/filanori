@@ -21,7 +21,7 @@ use tokio_util::io::ReaderStream;
 use tracing::debug;
 
 use crate::ops::send;
-use crate::{EntryKind, Error, Overwrite, Result, Stat, Wft, path};
+use crate::{Error, Overwrite, Result, Stat, Wft, path};
 
 /// How often and how long [`Wft::upload`] looks for the partial file of a failed upload.
 const PARTIAL_POLLS: u32 = 8;
@@ -105,10 +105,7 @@ impl Wft {
 
         match self.list(&directory).await?.find(name) {
             None => {}
-            Some(Stat {
-                kind: EntryKind::Directory,
-                ..
-            }) => return Err(Error::IsDirectory(target)),
+            Some(Stat::Directory) => return Err(Error::IsDirectory(target)),
             Some(_) if overwrite == Overwrite::Fail => return Err(Error::AlreadyExists(target)),
             Some(_) => self.trash([&target]).await?,
         }
@@ -144,10 +141,7 @@ impl Wft {
         }
 
         match self.list(&directory).await?.find(name) {
-            Some(Stat {
-                kind: EntryKind::File,
-                entry,
-            }) if entry.size == length => {
+            Some(Stat::File { size }) if size == length => {
                 debug!(path = %target, length, "uploaded file");
                 Ok(())
             }
@@ -162,11 +156,7 @@ impl Wft {
     async fn discard_partial(&self, directory: &[&str], name: &str, target: &str) {
         for _ in 0..PARTIAL_POLLS {
             let listing = self.list(directory).await.map(|listing| listing.find(name));
-            if let Ok(Some(Stat {
-                kind: EntryKind::File,
-                ..
-            })) = listing
-            {
+            if let Ok(Some(Stat::File { .. })) = listing {
                 if let Err(error) = self.trash([target]).await {
                     debug!(path = %target, %error, "could not trash a partial upload");
                 }

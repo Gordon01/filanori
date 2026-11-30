@@ -5,7 +5,7 @@
 //! both sides, checks for clashes first, and verifies the result afterwards.
 
 use crate::ops::FileOperation;
-use crate::{Directory, EntryKind, Error, Overwrite, Result, Stat, Wft, path};
+use crate::{Directory, Error, Overwrite, Result, Stat, Wft, path};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Operation {
@@ -165,10 +165,7 @@ impl Wft {
             let destination_path = destination_dir.join("/");
             match self.stat(&destination_path).await? {
                 None => self.mkdir(&destination_path).await?,
-                Some(Stat {
-                    kind: EntryKind::Directory,
-                    ..
-                }) => {}
+                Some(Stat::Directory) => {}
                 Some(_) => return Err(Error::AlreadyExists(destination_path)),
             }
 
@@ -222,19 +219,15 @@ impl Wft {
         let mut replaced = Vec::new();
         for name in names {
             match listing.find(name) {
-                Some(Stat {
-                    kind: EntryKind::File,
-                    entry,
-                }) => sizes.push(entry.size),
+                Some(Stat::File { size }) => sizes.push(size),
                 Some(_) => return Err(Error::IsDirectory(join(source_dir, name))),
                 None => return Err(Error::NotFound(join(source_dir, name))),
             }
             match destination.find(name) {
                 None => {}
-                Some(Stat {
-                    kind: EntryKind::Directory,
-                    ..
-                }) => return Err(Error::IsDirectory(join(destination_dir, name))),
+                Some(Stat::Directory) => {
+                    return Err(Error::IsDirectory(join(destination_dir, name)));
+                }
                 Some(_) if overwrite == Overwrite::Fail => {
                     return Err(Error::AlreadyExists(join(destination_dir, name)));
                 }
@@ -268,10 +261,7 @@ impl Wft {
         let copied = self.list(destination_dir).await?;
         for (name, size) in names.iter().zip(sizes) {
             match copied.find(name) {
-                Some(Stat {
-                    kind: EntryKind::File,
-                    entry,
-                }) if entry.size == size => {}
+                Some(Stat::File { size: copied }) if copied == size => {}
                 _ => return Err(Error::NotApplied(join(destination_dir, name))),
             }
         }

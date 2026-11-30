@@ -14,7 +14,7 @@ mod ops;
 mod path;
 mod storage;
 mod upload;
-pub use directory::{Directory, Entry, EntryKind, Stat};
+pub use directory::{Directory, Entry, Stat};
 pub use download::Download;
 pub use info::{AppInfo, SpeedTest, StorageFlags, TrashPaths, WifiStatus};
 pub use ops::Overwrite;

@@ -18,7 +18,7 @@ use std::{
 };
 use tokio::runtime::Runtime;
 use tracing::{error, info};
-use wft::{DiscoveredServer, EntryKind, Error as WftError, Overwrite, Wft};
+use wft::{DiscoveredServer, Error as WftError, Overwrite, Stat, Wft};
 use wfx::{Entry, FileError, HostCallbacks, Metadata, abi::FileTime};
 
 /// Display name of the plugin root in the host.
@@ -225,7 +225,7 @@ impl Plugin {
         self.runtime.block_on(async {
             match client.mkdir(&path.path).await {
                 Err(WftError::AlreadyExists(_)) => match client.stat(&path.path).await? {
-                    Some(stat) if stat.kind == EntryKind::Directory => Ok(()),
+                    Some(Stat::Directory) => Ok(()),
                     _ => Err(WftError::AlreadyExists(path.path.clone())),
                 },
                 result => result,
@@ -242,9 +242,7 @@ impl Plugin {
         self.runtime.block_on(async {
             match client.stat(&path.path).await.map_err(Error::from)? {
                 None => Err(Error::NotFound),
-                Some(stat) if stat.kind == EntryKind::Directory => {
-                    Err(Error::Operation(FileError::Unsupported))
-                }
+                Some(Stat::Directory) => Err(Error::Operation(FileError::Unsupported)),
                 Some(_) => client.trash([&path.path]).await.map_err(Error::modify),
             }
         })
@@ -258,10 +256,8 @@ impl Plugin {
         self.runtime.block_on(async {
             match client.stat(&path.path).await.map_err(Error::from)? {
                 None => return Err(Error::NotFound),
-                Some(stat) if stat.kind != EntryKind::Directory => {
-                    return Err(Error::Operation(FileError::Unsupported));
-                }
-                Some(_) => {}
+                Some(Stat::File { .. }) => return Err(Error::Operation(FileError::Unsupported)),
+                Some(Stat::Directory) => {}
             }
             let directory = client.directory(&path.path).await.map_err(Error::from)?;
             if !directory.directories.is_empty() || !directory.files.is_empty() {
@@ -309,23 +305,19 @@ impl Plugin {
                 .await
                 .map_err(Error::from)?
                 .ok_or(Error::NotFound)?;
-            let result = match (stat.kind, is_move) {
-                (EntryKind::Directory, true) => {
-                    client.move_dir(&old.path, &new.path, overwrite).await
-                }
-                (EntryKind::Directory, false) => {
-                    client.copy_dir(&old.path, &new.path, overwrite).await
-                }
-                (EntryKind::File, _) if old.split_name().1 != new.split_name().1 => {
+            let result = match (stat, is_move) {
+                (Stat::Directory, true) => client.move_dir(&old.path, &new.path, overwrite).await,
+                (Stat::Directory, false) => client.copy_dir(&old.path, &new.path, overwrite).await,
+                (Stat::File { .. }, _) if old.split_name().1 != new.split_name().1 => {
                     // The server cannot rename a file while copying or moving it.
                     return Err(Error::Operation(FileError::Unsupported));
                 }
-                (EntryKind::File, true) => {
+                (Stat::File { .. }, true) => {
                     client
                         .move_file(&old.path, new.split_name().0, overwrite)
                         .await
                 }
-                (EntryKind::File, false) => {
+                (Stat::File { .. }, false) => {
                     client
                         .copy_file(&old.path, new.split_name().0, overwrite)
                         .await
