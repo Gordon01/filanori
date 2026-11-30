@@ -54,12 +54,7 @@ pub(crate) struct FileOperation<'a> {
 impl Wft {
     /// Joins `segments` to the selected storage root.
     pub(crate) fn absolute(&self, segments: &[&str]) -> String {
-        let root = self
-            .storages
-            .selected_root()
-            .root_path
-            .trim_end_matches('/');
-        let mut path = root.to_owned();
+        let mut path = self.root.trim_end_matches('/').to_owned();
         for segment in segments {
             path.push('/');
             path.push_str(segment);

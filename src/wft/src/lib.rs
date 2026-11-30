@@ -30,53 +30,69 @@ pub use discovery::{DiscoveredServer, discover};
 
 /// Largest `/api/ping` response body accepted before validation.
 const MAX_PING_BODY: usize = 64;
+/// Trash folder relative to the internal storage root, see [`TrashPaths::root`].
+const TRASH: &str = "/.FileTransfer/.Trash";
 
 /// Client for the WiFi File Transfer Android app HTTP API.
 #[derive(Clone, Debug)]
 pub struct Wft {
     address: SocketAddr,
     client: reqwest::Client,
-    storages: Storages,
+    root: String,
 }
 
 impl Wft {
-    /// Connects to a WFT server and fetches its storage details.
+    /// Connects to a WFT server and selects its internal storage root.
+    ///
+    /// The root comes from the fast trash endpoint; the slow storage details are
+    /// only fetched by [`Self::storages`] and [`Self::select_storage`].
     pub async fn new(address: SocketAddr) -> Result<Self> {
         debug!(%address, "Pinging WFT server");
         let client = reqwest::Client::builder().build()?;
-        ping(&client, address).await?;
-
-        let storages = Self::get_json(
-            &client,
-            server_url(address, &["api", "get-storage-details"])?,
-        )
-        .await?;
-
+        let (_, trash) = tokio::try_join!(
+            ping(&client, address),
+            Self::get_json::<TrashPaths>(
+                &client,
+                server_url(address, &["api", "get-trash-paths"])?
+            ),
+        )?;
+        let root = trash
+            .root
+            .strip_suffix(TRASH)
+            .ok_or_else(|| Error::UnexpectedResponse(format!("trash path {:?}", trash.root)))?
+            .to_owned();
         Ok(Self {
             address,
             client,
-            storages: Storages::new(storages)?,
+            root,
         })
     }
 
-    /// Returns the storage roots fetched when this client was constructed.
-    ///
-    /// Use [`Storages::selected_root`] to inspect the selected root and
-    /// [`Self::select_storage`] to choose another one.
-    pub fn storages(&self) -> &Storages {
-        &self.storages
+    /// Returns the absolute path of the selected storage root.
+    pub fn root(&self) -> &str {
+        &self.root
     }
 
-    /// Selects a storage root by its exact path.
-    pub fn select_storage(&mut self, root_path: impl AsRef<str>) -> Result<()> {
-        let root_path = root_path.as_ref();
-        let selected = self
-            .storages
+    /// Fetches storage roots and their content sizes; this takes seconds on a phone.
+    pub async fn storages(&self) -> Result<Storages> {
+        let groups =
+            Self::get_json(&self.client, self.url(&["api", "get-storage-details"])?).await?;
+        Ok(Storages::new(groups))
+    }
+
+    /// Selects a storage root by its exact path, as reported by [`Self::storages`].
+    pub async fn select_storage(&mut self, root_path: impl Into<String>) -> Result<()> {
+        let root_path = root_path.into();
+        if !self
+            .storages()
+            .await?
             .roots
             .iter()
-            .position(|root| root.root_path == root_path)
-            .ok_or_else(|| Error::StorageNotFound(root_path.to_owned()))?;
-        self.storages.selected = selected;
+            .any(|root| root.root_path == root_path)
+        {
+            return Err(Error::StorageNotFound(root_path));
+        }
+        self.root = root_path;
         Ok(())
     }
 
@@ -102,10 +118,10 @@ impl Wft {
     /// Lists a directory relative to the selected storage root.
     pub async fn directory(&self, path: impl AsRef<str>) -> Result<Directory> {
         let relative_path = path.as_ref();
-        let root = &self.storages.selected_root().root_path;
         let mut segments = vec!["api", "directory"];
         segments.extend(
-            root.split('/')
+            self.root
+                .split('/')
                 .chain(relative_path.split('/'))
                 .filter(|segment| !segment.is_empty()),
         );
@@ -298,9 +314,6 @@ pub enum Error {
     /// The ping endpoint did not return `pong`.
     #[error("unexpected ping response: {0}")]
     UnexpectedPingResponse(String),
-    /// The storage endpoint returned no storage entries.
-    #[error("WFT returned no storage details")]
-    NoStorages,
     /// The requested storage root was not reported by WFT.
     #[error("storage root {0:?} was not reported by WFT")]
     StorageNotFound(String),

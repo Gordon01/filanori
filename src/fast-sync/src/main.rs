@@ -45,13 +45,13 @@ async fn main() -> anyhow::Result<()> {
     match cli.command {
         Command::Pull(args) => {
             if let Some(storage) = args.storage {
-                wft.select_storage(storage)?;
+                wft.select_storage(storage).await?;
             }
             sync::pull(&wft, args.directory, args.output).await?;
             Ok(())
         }
         Command::StorageInfo => {
-            println!("{}", wft.storages());
+            println!("{}", wft.storages().await?);
             Ok(())
         }
     }

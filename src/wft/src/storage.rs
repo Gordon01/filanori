@@ -3,8 +3,6 @@ use std::fmt;
 use readable::byte::Byte;
 use serde::Deserialize;
 
-use crate::{Error, Result};
-
 /// One content entry returned by `/api/get-storage-details`.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 pub struct ContentGroup {
@@ -43,52 +41,30 @@ pub struct StorageRoot {
     contents: Vec<ContentGroup>,
 }
 
-/// Storage roots reported by WFT and the currently selected root.
-///
-/// The initial selection is the root with the greatest reported capacity.
+/// Storage roots reported by WFT, in first-seen order.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Storages {
     pub roots: Vec<StorageRoot>,
-    pub selected: usize,
 }
 
 impl Storages {
-    pub(super) fn new(entries: Vec<ContentGroup>) -> Result<Self> {
+    pub(super) fn new(groups: Vec<ContentGroup>) -> Self {
         let mut roots: Vec<StorageRoot> = Vec::new();
-
-        for content in entries {
-            let root_index = roots
-                .iter()
-                .position(|root| root.root_path == content.root_path)
-                .unwrap_or_else(|| {
-                    roots.push(StorageRoot {
-                        root_path: content.root_path.clone(),
-                        total_bytes: content.total_bytes,
-                        available_bytes: content.available_bytes,
-                        contents: Vec::new(),
-                    });
-                    roots.len() - 1
-                });
-            roots[root_index].contents.push(content);
+        for group in groups {
+            match roots
+                .iter_mut()
+                .find(|root| root.root_path == group.root_path)
+            {
+                Some(root) => root.contents.push(group),
+                None => roots.push(StorageRoot {
+                    root_path: group.root_path.clone(),
+                    total_bytes: group.total_bytes,
+                    available_bytes: group.available_bytes,
+                    contents: vec![group],
+                }),
+            }
         }
-
-        let selected = roots
-            .iter()
-            .enumerate()
-            .max_by_key(|(_, root)| root.total_bytes)
-            .map(|(index, _)| index)
-            .ok_or(Error::NoStorages)?;
-        Ok(Self { roots, selected })
-    }
-
-    /// Returns all distinct storage roots reported by WFT.
-    pub fn roots(&self) -> &[StorageRoot] {
-        &self.roots
-    }
-
-    /// Returns the currently selected storage root.
-    pub fn selected_root(&self) -> &StorageRoot {
-        &self.roots[self.selected]
+        Self { roots }
     }
 }
 

@@ -14,7 +14,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let address: SocketAddr = "192.0.2.10:1234".parse()?;
     let wft = Wft::new(address).await?;
 
-    println!("Selected storage: {}", wft.storages().selected_root().root_path);
+    println!("Selected storage: {}", wft.root());
     let directory = wft.directory("DCIM/Camera").await?;
     for file in directory.files {
         println!("{}: {} bytes", file.path, file.size);
@@ -23,8 +23,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`Wft::new` selects the storage root with the greatest reported capacity. Use
-`Wft::select_storage` to choose another root. Directory and write paths are relative to the
+`Wft::new` selects the internal storage root without waiting for the slow storage details;
+use `Wft::storages` to fetch them and `Wft::select_storage` to choose another root. Directory and write paths are relative to the
 selected root; `download` and `download_file` accept a returned file's server path.
 `Download::into_reader` exposes a download body as an async reader, so it can be
 streamed into an upload without buffering the whole file.

@@ -15,7 +15,7 @@ const SCRATCH: &str = "Download/wftr-workflow";
 const TRASH: &str = ".FileTransfer/.Trash";
 
 fn absolute(wft: &Wft, path: &str) -> String {
-    format!("{}/{path}", wft.storages().selected_root().root_path)
+    format!("{}/{path}", wft.root())
 }
 
 async fn download(wft: &Wft, path: &str, offset: u64) -> wft::Result<Vec<u8>> {

@@ -446,7 +446,7 @@ impl Plugin {
             .runtime
             .block_on(Wft::new(address))
             .map_err(|error| Error::Plugin(format!("connect to WFT device {address}: {error}")))?;
-        info!(%address, root = %client.storages().selected_root().root_path, "connected to WFT device");
+        info!(%address, root = %client.root(), "connected to WFT device");
         let client = Arc::new(client);
         clients.insert(address, Arc::clone(&client));
         Ok(client)

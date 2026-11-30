@@ -46,10 +46,9 @@ then discovery returns one result for that name, with its IPv4 address.
 
 ### S2. Connect and select storage
 
-Given a reachable server, when the client connects, then it pings the server,
-fetches storage details, groups the entries by `rootPath`, and selects the root
-with the greatest `totalBytes`. An empty storage list is an error.
-**FR-009, FR-011, FR-012**
+Given a reachable server, when the client connects, then it pings the server
+and selects the internal storage root derived from the trash paths, without
+fetching the slow storage details. **FR-009, FR-012, FR-022**
 
 ### S3. Browse a directory
 
@@ -260,11 +259,11 @@ about 5 seconds. ([observation])
 ]
 ```
 
-**FR-012 - Storage selection (client).** The client groups entries by
-`rootPath` in first-seen order and takes each root's capacity from its first
-entry. It selects the root with the greatest `totalBytes`, choosing the last
-such root on a tie, and fails when the list is empty. Another root can be
-selected by its exact `rootPath`. ([storage], [client])
+**FR-012 - Storage selection (client).** On connect the client selects the
+internal storage root: the FR-022 `Root` with its `/.FileTransfer/.Trash`
+suffix removed. On request it fetches FR-011, groups entries by `rootPath` in
+first-seen order, and takes each root's capacity from its first entry. Another
+root can be selected by its exact `rootPath` from that list. ([storage], [client])
 
 **FR-013 - Directory listing (observed).** `GET /api/directory{path}` returns
 a JSON object with `directories` and `files` arrays of entries; each array is
@@ -647,8 +646,7 @@ exceeds 16 MiB. ([client], [info])
 
 **FR-051 - Latency (observed).** Over Wi-Fi 5 with a 6 ms round trip, most
 endpoints answer in 10 to 20 ms and a listing adds about 0.2 ms per entry.
-`get-storage-details` takes 1.7 to 3.1 s, which `Wft::new` pays on every
-connect. Bulk operations cost per item: about 30 ms per path for copy, move,
+`get-storage-details` takes 1.7 to 3.1 s, so `Wft::new` avoids it. Bulk operations cost per item: about 30 ms per path for copy, move,
 and delete, about 7 ms per file to trash a folder, and about 17 ms per file to
 empty the trash, so 1000 files took 7 s and 18 s. A single upload or download
 reaches 11 to 12 MB/s for files of 16 MiB or more, and four in parallel share

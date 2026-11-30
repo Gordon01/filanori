@@ -224,8 +224,7 @@ impl Plugin {
 
 /// The server path of a storage-relative device path, as [`Wft::download`] expects.
 fn absolute(client: &Wft, path: &str) -> String {
-    let root = &client.storages().selected_root().root_path;
-    format!("{}/{path}", root.trim_end_matches('/'))
+    format!("{}/{path}", client.root().trim_end_matches('/'))
 }
 
 /// Uploads `length` bytes from `reader` to `remote`, reporting progress from this thread.
