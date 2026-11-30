@@ -8,7 +8,7 @@ use reqwest::{StatusCode, header};
 use tokio::io::AsyncRead;
 use tokio_util::io::StreamReader;
 
-use crate::{ApiErrorResponse, Error, Result, Wft, http_status_error};
+use crate::{ApiErrorResponse, Error, Result, Wft, http_status_error, path};
 
 /// A file download read in chunks, created by [`Wft::download`].
 #[derive(Debug)]
@@ -43,14 +43,26 @@ impl Download {
 }
 
 impl Wft {
-    /// Starts downloading a file from `offset` using its server path, such as [`crate::Entry::path`].
+    /// Starts downloading a file from `offset`, using a path relative to the selected storage root.
     ///
     /// A non-zero `offset` sends a `Range` request; check [`Download::offset`]
     /// to see whether the server honored it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidPath`] for an empty or unsafe path, before any request.
     pub async fn download(&self, path: impl AsRef<str>, offset: u64) -> Result<Download> {
-        let path = path.as_ref();
-        let path = path.strip_prefix('/').unwrap_or(path);
-        let url = self.url(&path.split('/').collect::<Vec<_>>())?;
+        let segments = path::segments(path.as_ref())?;
+        if segments.is_empty() {
+            return Err(Error::InvalidPath(path.as_ref().to_owned()));
+        }
+        let absolute = self.absolute(&segments);
+        let url = self.url(
+            &absolute
+                .split('/')
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>(),
+        )?;
         let mut request = self.client.get(url.clone());
         if offset > 0 {
             request = request.header(header::RANGE, format!("bytes={offset}-"));

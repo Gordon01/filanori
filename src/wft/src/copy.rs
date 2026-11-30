@@ -33,48 +33,39 @@ fn join(directory: &[&str], name: &str) -> String {
 }
 
 impl Wft {
-    /// Copies a file into a folder, keeping its name.
+    /// Copies a file to `target`, which must keep the source's name.
     ///
     /// Paths are relative to the selected storage root; the server creates a
     /// missing destination folder.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::NotFound`] for a missing source, [`Error::IsDirectory`]
+    /// Returns [`Error::RenameUnsupported`] when the names differ, [`Error::NotFound`]
+    /// for a missing source, [`Error::IsDirectory`]
     /// when the source or the destination file is a folder, and
     /// [`Error::AlreadyExists`] for a clash under [`Overwrite::Fail`] or when
-    /// the destination is the source's own folder.
+    /// the target is the source itself.
     pub async fn copy_file(
         &self,
         source: impl AsRef<str>,
-        destination_dir: impl AsRef<str>,
+        target: impl AsRef<str>,
         overwrite: Overwrite,
     ) -> Result<()> {
-        self.transfer_file(
-            Operation::Copy,
-            source.as_ref(),
-            destination_dir.as_ref(),
-            overwrite,
-        )
-        .await
+        self.transfer_file(Operation::Copy, source.as_ref(), target.as_ref(), overwrite)
+            .await
     }
 
-    /// Moves a file into a folder, keeping its name.
+    /// Moves a file to `target`, which must keep the source's name.
     ///
     /// See [`Self::copy_file`] for paths and errors.
     pub async fn move_file(
         &self,
         source: impl AsRef<str>,
-        destination_dir: impl AsRef<str>,
+        target: impl AsRef<str>,
         overwrite: Overwrite,
     ) -> Result<()> {
-        self.transfer_file(
-            Operation::Move,
-            source.as_ref(),
-            destination_dir.as_ref(),
-            overwrite,
-        )
-        .await
+        self.transfer_file(Operation::Move, source.as_ref(), target.as_ref(), overwrite)
+            .await
     }
 
     /// Copies a folder tree to `destination`, creating it or merging into it.
@@ -124,16 +115,22 @@ impl Wft {
         &self,
         operation: Operation,
         source: &str,
-        destination_dir: &str,
+        target: &str,
         overwrite: Overwrite,
     ) -> Result<()> {
         let segments = path::segments(source)?;
         let Some((name, source_dir)) = segments.split_last() else {
             return Err(Error::InvalidPath(source.to_owned()));
         };
-        let destination_dir = path::segments(destination_dir)?;
+        let target_segments = path::segments(target)?;
+        let Some((target_name, destination_dir)) = target_segments.split_last() else {
+            return Err(Error::InvalidPath(target.to_owned()));
+        };
         let source = segments.join("/");
-        let target = join(&destination_dir, name);
+        let target = target_segments.join("/");
+        if name != target_name {
+            return Err(Error::RenameUnsupported(target));
+        }
         if source_dir == destination_dir {
             return Err(Error::AlreadyExists(target));
         }
@@ -153,7 +150,7 @@ impl Wft {
         };
         let body = FileOperation {
             file_paths: &[self.absolute(&segments)],
-            destination_path: Some(&self.absolute(&destination_dir)),
+            destination_path: Some(&self.absolute(destination_dir)),
         };
         self.post_json(operation.endpoint(), &body).await?;
 

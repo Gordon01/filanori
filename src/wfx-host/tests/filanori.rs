@@ -10,7 +10,10 @@ use std::sync::{Arc, Mutex, MutexGuard, Once};
 use std::time::{Duration, UNIX_EPOCH};
 
 use wft_mock::Server;
-use wfx::abi::{FS_FILE_NOTFOUND, FS_FILE_NOTSUPPORTED, FS_FILE_OK, FileTime};
+use wfx::abi::{
+    FS_COPYFLAGS_RESUME, FS_FILE_EXISTSRESUMEALLOWED, FS_FILE_NOTFOUND, FS_FILE_NOTSUPPORTED,
+    FS_FILE_OK, FileTime,
+};
 use wfx_host::{
     Config, Decision, Event, File, FileSource, Files, Flow, Frontend, Host, OpError,
     ScriptedFrontend, TransferOptions, Unattended, local_file,
@@ -115,6 +118,38 @@ fn root_lists_devices_and_rejects_invalid_paths() {
     assert_eq!(module.get_file("/", local, 0, &mut info), FS_FILE_NOTFOUND);
     assert_eq!(
         module.get_file("/192.168.1.9/", local, 0, &mut info),
+        FS_FILE_NOTFOUND
+    );
+}
+
+#[test]
+fn invalid_paths_and_local_checks_precede_device_connections() {
+    let source = open();
+    let module = source.module();
+    let dir = common::temp_dir("path-check-order");
+    let existing = dir.join("existing");
+    fs::write(&existing, b"local").unwrap();
+    let existing = existing.to_str().unwrap();
+    let missing = dir.join("missing");
+    let missing = missing.to_str().unwrap();
+    let remote = "/127.0.0.1:1/file";
+    let mut info = File::regular("/", "x", 0).remote_info();
+
+    assert_eq!(
+        module.get_file(remote, existing, 0, &mut info),
+        FS_FILE_EXISTSRESUMEALLOWED
+    );
+    assert_eq!(
+        module.get_file("/127.0.0.1:1/", existing, 0, &mut info),
+        FS_FILE_NOTFOUND
+    );
+    assert_eq!(
+        module.put_file(existing, remote, FS_COPYFLAGS_RESUME),
+        FS_FILE_NOTSUPPORTED
+    );
+    assert_eq!(module.put_file(missing, remote, 0), FS_FILE_NOTFOUND);
+    assert_eq!(
+        module.ren_mov_file(remote, "/invalid", false, false, &mut info),
         FS_FILE_NOTFOUND
     );
 }

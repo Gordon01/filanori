@@ -47,7 +47,7 @@ Setting attributes or times and executing files are not supported.
 
 ## Remote paths
 
-Remote names are decoded by `wfx`, then parsed by this plugin's safe backend adapter.
+Remote names are decoded by `wfx`, then split into a device and a storage-relative path.
 This plugin uses the forward slashes supplied by Double Commander on Unix,
 rather than the backslashes described in the
 [WFX SDK](https://ghisler.github.io/WFX-SDK/fsfindfirst.htm).
@@ -70,13 +70,9 @@ Device paths accept numeric IP addresses or discovered app names followed by
 their numeric IP address in parentheses; hostnames are not used to connect.
 Downloads require a nonempty file path beneath a device, with no trailing
 slash. Parsing requires a leading slash and a valid device address; the
-remaining path is not normalized or checked component by component. Case and Unicode names are preserved.
-
-Internally, listing accepts `RemotePath::Root` or `RemotePath::Device(DevicePath)`.
-Downloads accept only `DevicePath`, which contains an address and a
-storage-relative path. File-specific validation happens in the backend adapter.
-The relative path is passed directly to WFT without separator conversion.
-It never includes the device address or the plugin root name.
+remaining storage-relative path is passed to WFT without separator conversion,
+and WFT rejects `..` and control characters for downloads and writes. Case and
+Unicode names are preserved.
 
 ## Build and install
 

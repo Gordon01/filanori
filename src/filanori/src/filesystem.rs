@@ -1,15 +1,17 @@
-//! Safe WFT plugin operations, called by the backend adapter.
+//! The WFX filesystem, mapping WFX names to WFT devices and storage-relative paths.
+//!
+//! A name is `/` for the plugin root, or `/{device}/{path}`, where `device` is a numeric
+//! address or a discovered `name (address)` entry and `path` goes to WFT unmodified.
 
 mod transfer;
 
-use crate::remote_path::{DevicePath, RemotePath, device_name, discovered_device_name};
 use std::{
     collections::{BTreeMap, HashMap},
     fmt,
     fs::{self, OpenOptions},
     io, mem,
-    net::SocketAddr,
-    path::PathBuf,
+    net::{IpAddr, SocketAddr},
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard,
     },
@@ -18,8 +20,11 @@ use std::{
 };
 use tokio::runtime::Runtime;
 use tracing::{error, info};
-use wft::{DiscoveredServer, Error as WftError, Overwrite, Stat, Wft};
-use wfx::{Entry, FileError, HostCallbacks, Metadata, abi::FileTime};
+use wft::{DEFAULT_PORT, DiscoveredServer, Error as WftError, Overwrite, Stat, Wft};
+use wfx::{
+    Entry, FileError, FileSystem, HostCallbacks, Metadata, TransferOptions,
+    abi::{FileTime, RemoteInfo},
+};
 
 /// Display name of the plugin root in the host.
 pub const ROOT_NAME: &str = "Filanori";
@@ -79,6 +84,7 @@ impl From<WftError> for Error {
             WftError::HttpStatus { status: 404, .. } | WftError::NotFound(_) => Self::NotFound,
             WftError::AlreadyExists(_) => Self::Exists,
             WftError::Cancelled => Self::Operation(FileError::Aborted),
+            WftError::RenameUnsupported(_) => Self::Operation(FileError::Unsupported),
             error => Self::Read(error),
         }
     }
@@ -93,12 +99,163 @@ impl From<io::Error> for Error {
     }
 }
 
+impl From<Error> for FileError {
+    fn from(error: Error) -> Self {
+        match error {
+            Error::NotFound => Self::NotFound,
+            Error::Exists => Self::Exists,
+            Error::Write(_) | Error::Modify(_) => Self::Write,
+            Error::Operation(error) => error,
+            Error::Read(_) | Error::LocalRead(_) | Error::Plugin(_) => Self::Read,
+        }
+    }
+}
+
+impl From<FileError> for Error {
+    fn from(error: FileError) -> Self {
+        Self::Operation(error)
+    }
+}
+
+/// The plugin's WFX entry points, each forwarded to the shared [`Plugin`].
+pub struct Filanori;
+
+impl FileSystem for Filanori {
+    type Error = Error;
+
+    const ROOT_NAME: &'static str = ROOT_NAME;
+
+    fn init(&self) -> Result<(), Error> {
+        with_plugin(|_| Ok(()))
+    }
+
+    fn init_with_callbacks(&self, callbacks: HostCallbacks) -> Result<(), Error> {
+        with_plugin(|plugin| {
+            plugin.set_callbacks(callbacks);
+            Ok(())
+        })
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<Entry>, Error> {
+        with_plugin(|plugin| plugin.list(path))
+    }
+
+    fn get(&self, remote: &str, local: &Path, overwrite: bool) -> Result<(), Error> {
+        let options = TransferOptions {
+            overwrite,
+            ..TransferOptions::default()
+        };
+        self.get_with_options(remote, local, options, None)
+    }
+
+    fn get_with_options(
+        &self,
+        remote: &str,
+        local: &Path,
+        options: TransferOptions,
+        _info: Option<&RemoteInfo>,
+    ) -> Result<(), Error> {
+        if options.move_file {
+            return Err(FileError::Unsupported.into());
+        }
+        with_plugin(|plugin| plugin.get(remote, local, options))
+    }
+
+    fn put(&self, local: &Path, remote: &str, options: TransferOptions) -> Result<(), Error> {
+        if options.move_file {
+            return Err(FileError::Unsupported.into());
+        }
+        with_plugin(|plugin| plugin.put(local, remote, options))
+    }
+
+    fn rename(
+        &self,
+        old: &str,
+        new: &str,
+        is_move: bool,
+        overwrite: bool,
+        _info: Option<&RemoteInfo>,
+    ) -> Result<(), Error> {
+        with_plugin(|plugin| plugin.rename(old, new, is_move, overwrite))
+    }
+
+    fn mkdir(&self, path: &str) -> Result<(), Error> {
+        with_plugin(|plugin| plugin.mkdir(path))
+    }
+
+    fn delete(&self, path: &str) -> Result<(), Error> {
+        with_plugin(|plugin| plugin.delete(path))
+    }
+
+    fn remove_dir(&self, path: &str) -> Result<(), Error> {
+        with_plugin(|plugin| plugin.remove_dir(path))
+    }
+
+    fn status(&self, path: &str, start_end: i32, operation: i32) {
+        if operation == wfx::abi::FS_STATUS_OP_LIST {
+            // `with_plugin` logs failures; status notifications cannot report them.
+            _ = with_plugin(|plugin| {
+                plugin.root_listing_status(path, start_end);
+                Ok(())
+            });
+        }
+    }
+}
+
+/// Strips trailing slashes from a storage-relative entry path, rejecting the device root.
+fn entry_path(path: &str) -> Option<&str> {
+    Some(path.trim_end_matches('/')).filter(|path| !path.is_empty())
+}
+
+/// Rejects the device root and paths with a trailing slash, which name directories.
+fn file_path(path: &str) -> Option<&str> {
+    Some(path).filter(|path| !path.is_empty() && !path.ends_with('/'))
+}
+
+/// Resolves a WFX name without connecting, applying the operation's path rule.
+fn resolve_device<'a>(
+    name: &'a str,
+    rule: impl FnOnce(&'a str) -> Option<&'a str>,
+) -> Option<(SocketAddr, &'a str)> {
+    let rest = name.strip_prefix('/')?;
+    let (device, path) = rest.split_once('/').unwrap_or((rest, ""));
+    Some((device_address(device)?, rule(path)?))
+}
+
+fn invalid_path(name: &str) -> Error {
+    error!(name, "invalid WFX path");
+    Error::NotFound
+}
+
+/// Parses a numeric device name or the address in a `name (address)` entry.
+fn device_address(device: &str) -> Option<SocketAddr> {
+    let address = match device.rsplit_once(" (") {
+        Some((_, address)) => address.strip_suffix(')')?,
+        None => device,
+    };
+    address
+        .parse::<SocketAddr>()
+        .or_else(|_| {
+            address
+                .parse::<IpAddr>()
+                .map(|ip| SocketAddr::new(ip, DEFAULT_PORT))
+        })
+        .ok()
+}
+
+/// Formats a device entry name, omitting the default WFT port.
+fn device_name(address: &SocketAddr) -> String {
+    if address.port() == DEFAULT_PORT {
+        address.ip().to_string()
+    } else {
+        address.to_string()
+    }
+}
+
 /// Acquires the shared plugin, runs a typed operation, and logs failures.
 ///
 /// The operation holds a read lock, so [`finalize`] waits for it to return.
-pub(crate) fn with_plugin<T>(
-    operation: impl FnOnce(&Plugin) -> Result<T, Error>,
-) -> Result<T, Error> {
+fn with_plugin<T>(operation: impl FnOnce(&Plugin) -> Result<T, Error>) -> Result<T, Error> {
     let result = plugin_slot().plugin().and_then(operation);
     if let Err(error) = &result {
         error!(%error, "command failed");
@@ -171,7 +328,7 @@ pub(crate) fn finalize() {
 }
 
 /// Shared runtime and lazily connected clients, keyed by device address.
-pub(crate) struct Plugin {
+struct Plugin {
     /// Executes WFT requests from synchronous host callbacks.
     runtime: Runtime,
     /// Successful connections reused by subsequent device operations.
@@ -201,18 +358,22 @@ impl DiscoveryState {
 }
 
 impl Plugin {
-    /// Lists the advertised device or a directory on a selected device.
-    pub(crate) fn list(&self, path: &RemotePath) -> Result<Vec<Entry>, Error> {
-        let _span = tracing::info_span!("find_first", path = %path).entered();
-        match path {
-            RemotePath::Root => Ok(self.root_entries()),
-
-            RemotePath::Device(device) => self.list_device(device.address, &device.path),
+    /// Lists the advertised devices or a directory on a selected device.
+    fn list(&self, name: &str) -> Result<Vec<Entry>, Error> {
+        let _span = tracing::info_span!("find_first", name).entered();
+        if name == "/" {
+            return Ok(self.root_entries());
         }
+        let (address, path) = resolve_device(name, Some).ok_or_else(|| {
+            error!(name, "invalid WFX listing path");
+            Error::Plugin(format!("invalid WFX path {name:?}"))
+        })?;
+        let client = self.client(address)?;
+        self.list_device(&client, path)
     }
 
     /// Records root-list status scopes; direct path existence probes are ignored.
-    pub(crate) fn root_listing_status(&self, path: &str, start_end: i32) {
+    fn root_listing_status(&self, path: &str, start_end: i32) {
         if path != "/" {
             return;
         }
@@ -229,20 +390,19 @@ impl Plugin {
     }
 
     /// Records the host callbacks used to report transfer progress.
-    pub(crate) fn set_callbacks(&self, callbacks: HostCallbacks) {
+    fn set_callbacks(&self, callbacks: HostCallbacks) {
         *lock(&self.callbacks) = Some(callbacks);
     }
 
     /// Creates a device directory; an existing directory is accepted so copies can merge.
-    pub(crate) fn mkdir(&self, path: &DevicePath) -> Result<(), Error> {
-        let _span =
-            tracing::info_span!("mkdir", address = %path.address, path = %path.path).entered();
-        let client = self.client(path.address)?;
+    fn mkdir(&self, name: &str) -> Result<(), Error> {
+        let _span = tracing::info_span!("mkdir", name).entered();
+        let (client, path) = self.device(name, entry_path)?;
         self.runtime.block_on(async {
-            match client.mkdir(&path.path).await {
-                Err(WftError::AlreadyExists(_)) => match client.stat(&path.path).await? {
+            match client.mkdir(path).await {
+                Err(WftError::AlreadyExists(_)) => match client.stat(path).await? {
                     Some(Stat::Directory) => Ok(()),
-                    _ => Err(WftError::AlreadyExists(path.path.clone())),
+                    _ => Err(WftError::AlreadyExists(path.to_owned())),
                 },
                 result => result,
             }
@@ -251,93 +411,74 @@ impl Plugin {
     }
 
     /// Moves a device file to the phone's trash.
-    pub(crate) fn delete(&self, path: &DevicePath) -> Result<(), Error> {
-        let _span =
-            tracing::info_span!("delete", address = %path.address, path = %path.path).entered();
-        let client = self.client(path.address)?;
+    fn delete(&self, name: &str) -> Result<(), Error> {
+        let _span = tracing::info_span!("delete", name).entered();
+        let (client, path) = self.device(name, file_path)?;
         self.runtime.block_on(async {
-            match client.stat(&path.path).await.map_err(Error::from)? {
+            match client.stat(path).await.map_err(Error::from)? {
                 None => Err(Error::NotFound),
                 Some(Stat::Directory) => Err(Error::Operation(FileError::Unsupported)),
-                Some(_) => client.trash([&path.path]).await.map_err(Error::modify),
+                Some(_) => client.trash([path]).await.map_err(Error::modify),
             }
         })
     }
 
     /// Moves an empty device directory to the phone's trash.
-    pub(crate) fn remove_dir(&self, path: &DevicePath) -> Result<(), Error> {
-        let _span =
-            tracing::info_span!("remove_dir", address = %path.address, path = %path.path).entered();
-        let client = self.client(path.address)?;
+    fn remove_dir(&self, name: &str) -> Result<(), Error> {
+        let _span = tracing::info_span!("remove_dir", name).entered();
+        let (client, path) = self.device(name, entry_path)?;
         self.runtime.block_on(async {
-            match client.stat(&path.path).await.map_err(Error::from)? {
+            match client.stat(path).await.map_err(Error::from)? {
                 None => return Err(Error::NotFound),
                 Some(Stat::File { .. }) => return Err(Error::Operation(FileError::Unsupported)),
                 Some(Stat::Directory) => {}
             }
-            let directory = client.directory(&path.path).await.map_err(Error::from)?;
+            let directory = client.directory(path).await.map_err(Error::from)?;
             if !directory.directories.is_empty() || !directory.files.is_empty() {
-                return Err(Error::Plugin(format!(
-                    "directory {} is not empty",
-                    path.path
-                )));
+                return Err(Error::Plugin(format!("directory {path} is not empty")));
             }
-            client.trash([&path.path]).await.map_err(Error::modify)
+            client.trash([path]).await.map_err(Error::modify)
         })
     }
 
-    /// Copies or moves a device entry into another directory of the same device, keeping its name.
+    /// Copies or moves a device entry, relaying it when the devices differ.
     ///
-    /// A directory can also be renamed, because its contents are moved one by one.
-    /// See [`Self::relay`] for transfers between devices.
-    pub(crate) fn rename(
-        &self,
-        old: &DevicePath,
-        new: &DevicePath,
-        is_move: bool,
-        overwrite: bool,
-    ) -> Result<(), Error> {
-        let _span = tracing::info_span!(
-            "rename",
-            address = %old.address,
-            old = %old.path,
-            new = %new.path,
-            is_move,
-            overwrite
-        )
-        .entered();
-        if old.address != new.address {
-            return Err(Error::Operation(FileError::Unsupported));
-        }
+    /// On one device a file keeps its name, but a directory can be renamed, because its
+    /// contents are moved one by one. See [`Self::relay`] for transfers between devices.
+    fn rename(&self, old: &str, new: &str, is_move: bool, overwrite: bool) -> Result<(), Error> {
+        let _span = tracing::info_span!("rename", old, new, is_move, overwrite).entered();
+        let (address, old_path) =
+            resolve_device(old, entry_path).ok_or_else(|| invalid_path(old))?;
+        let (new_address, new_path) =
+            resolve_device(new, entry_path).ok_or_else(|| invalid_path(new))?;
         let overwrite = if overwrite {
             Overwrite::Replace
         } else {
             Overwrite::Fail
         };
-        let client = self.client(old.address)?;
+        let client = self.client(address)?;
+        if address != new_address {
+            let target = self.client(new_address)?;
+            let progress = self.progress(old, new);
+            return self.relay(
+                (&client, old_path),
+                (&target, new_path),
+                is_move,
+                overwrite,
+                progress,
+            );
+        }
         self.runtime.block_on(async {
             let stat = client
-                .stat(&old.path)
+                .stat(old_path)
                 .await
                 .map_err(Error::from)?
                 .ok_or(Error::NotFound)?;
             let result = match (stat, is_move) {
-                (Stat::Directory, true) => client.move_dir(&old.path, &new.path, overwrite).await,
-                (Stat::Directory, false) => client.copy_dir(&old.path, &new.path, overwrite).await,
-                (Stat::File { .. }, _) if old.split_name().1 != new.split_name().1 => {
-                    // The server cannot rename a file while copying or moving it.
-                    return Err(Error::Operation(FileError::Unsupported));
-                }
-                (Stat::File { .. }, true) => {
-                    client
-                        .move_file(&old.path, new.split_name().0, overwrite)
-                        .await
-                }
-                (Stat::File { .. }, false) => {
-                    client
-                        .copy_file(&old.path, new.split_name().0, overwrite)
-                        .await
-                }
+                (Stat::Directory, true) => client.move_dir(old_path, new_path, overwrite).await,
+                (Stat::Directory, false) => client.copy_dir(old_path, new_path, overwrite).await,
+                (Stat::File { .. }, true) => client.move_file(old_path, new_path, overwrite).await,
+                (Stat::File { .. }, false) => client.copy_file(old_path, new_path, overwrite).await,
             };
             result.map_err(Error::modify)
         })
@@ -387,10 +528,11 @@ impl Plugin {
         servers
             .into_iter()
             .map(|(address, name)| {
-                Entry::directory(name.map_or_else(
-                    || device_name(&address),
-                    |name| discovered_device_name(&name, &address),
-                ))
+                let device = device_name(&address);
+                Entry::directory(match name {
+                    Some(name) => format!("{name} ({device})"),
+                    None => device,
+                })
             })
             .collect()
     }
@@ -459,6 +601,19 @@ impl Plugin {
             .clone()
     }
 
+    /// Resolves `/{device}/{path}` to the device's client and the storage path.
+    ///
+    /// `rule` checks and normalizes `path` before connecting, so invalid paths never reach
+    /// the network.
+    fn device<'a>(
+        &self,
+        name: &'a str,
+        rule: impl FnOnce(&'a str) -> Option<&'a str>,
+    ) -> Result<(Arc<Wft>, &'a str), Error> {
+        let (address, path) = resolve_device(name, rule).ok_or_else(|| invalid_path(name))?;
+        Ok((self.client(address)?, path))
+    }
+
     /// Returns a cached client or connects once while holding the cache lock.
     fn client(&self, address: SocketAddr) -> Result<Arc<Wft>, Error> {
         let mut clients = lock(&self.clients);
@@ -478,9 +633,8 @@ impl Plugin {
         Ok(client)
     }
 
-    /// Lists a device-relative directory without rewriting the host path.
-    fn list_device(&self, address: SocketAddr, path: &str) -> Result<Vec<Entry>, Error> {
-        let client = self.client(address)?;
+    /// Lists a storage-relative directory without rewriting the host path.
+    fn list_device(&self, client: &Wft, path: &str) -> Result<Vec<Entry>, Error> {
         let directory = self.runtime.block_on(client.directory(path))?;
         let entries: Vec<_> = directory
             .directories
@@ -495,7 +649,7 @@ impl Plugin {
                 ..Entry::file(entry.name, entry.size)
             }))
             .collect();
-        info!(%address, count = entries.len(), "listed WFT directory");
+        info!(root = %client.root(), count = entries.len(), "listed WFT directory");
         Ok(entries)
     }
 }
@@ -519,5 +673,39 @@ impl Drop for Plugin {
         {
             error!("WFT discovery worker panicked");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn device_names_parse_to_their_addresses() {
+        let address = device_address("filetransfer56 (192.168.1.2)").unwrap();
+        assert_eq!(address, "192.168.1.2:1234".parse().unwrap());
+        assert_eq!(device_name(&address), "192.168.1.2");
+        assert_eq!(device_address("192.168.1.2"), Some(address));
+
+        let custom_port = device_address("phone (192.168.1.2:8080)").unwrap();
+        assert_eq!(custom_port, "192.168.1.2:8080".parse().unwrap());
+        assert_eq!(device_name(&custom_port), "192.168.1.2:8080");
+        assert_eq!(device_address("phone"), None);
+    }
+
+    #[test]
+    fn entries_ignore_trailing_slashes_but_files_and_device_roots_do_not() {
+        assert_eq!(entry_path("Download/new/"), Some("Download/new"));
+        assert_eq!(file_path("Download/new/"), None);
+        assert_eq!(file_path("a"), Some("a"));
+        for root in ["", "/"] {
+            assert_eq!(entry_path(root), None, "{root:?}");
+            assert_eq!(file_path(root), None, "{root:?}");
+        }
+    }
+
+    #[test]
+    fn invalid_listing_path_is_a_plugin_error() {
+        assert!(matches!(Filanori.list("invalid"), Err(Error::Plugin(_))));
     }
 }

@@ -1,11 +1,9 @@
 #![forbid(unsafe_code)]
 
-mod backend;
 mod filesystem;
-mod remote_path;
 
 wfx::export!(
-    backend::Backend,
+    filesystem::Filanori,
     get,
     put,
     rename,

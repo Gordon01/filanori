@@ -24,8 +24,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 `Wft::new` selects the internal storage root without waiting for the slow storage details;
-use `Wft::storages` to fetch them and `Wft::select_storage` to choose another root. Directory and write paths are relative to the
-selected root; `download` and `download_file` accept a returned file's server path.
+use `Wft::storages` to fetch them and `Wft::select_storage` to choose another root. Directory, download, and write paths are
+relative to the selected root, and write targets are full file paths; `download_file` accepts a returned file's server path.
 `Download::into_reader` exposes a download body as an async reader, so it can be
 streamed into an upload without buffering the whole file.
 

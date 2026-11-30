@@ -587,8 +587,8 @@ folder. A client has to list the affected folders to learn the outcome.
 
 ### Client operations
 
-**FR-044 - Paths (client).** Write operations take paths relative to the
-selected storage root; `download` takes the absolute `path` of a listed entry.
+**FR-044 - Paths (client).** Write operations and `download` take paths relative
+to the selected storage root; `download_file` takes the absolute `path` of a listed entry.
 Empty and `.` segments are dropped. A `..` segment or a control character
 makes the call fail with `InvalidPath` before any request, because the server
 does not normalize them (FR-034). A file name must also be nonempty and free of
@@ -603,8 +603,8 @@ bytes, and `404` with a failed listing `None`. It never lists the parent, which
 can take seconds (FR-051). A listing whose error ends in `is not a directory`
 (FR-018) maps to `NotFound`. ([client], [ops])
 
-**FR-046 - Streaming download (client).** `download(path, offset)` strips one
-leading slash and sends `GET`, with `Range: bytes={offset}-` when `offset` is
+**FR-046 - Streaming download (client).** `download(path, offset)` joins `path`
+to the storage root and sends `GET`, with `Range: bytes={offset}-` when `offset` is
 above zero. A `206` reports the offset and, from `Content-Range` or the length,
 the total size. A `200` reports offset zero, so a caller sees that the server
 ignored the range and restarts the file. `chunk()` reads the body without
@@ -617,18 +617,19 @@ succeeds, `409` is `AlreadyExists` for a folder or a file, and `400 Parent folde
 and sends nothing for an empty list. `empty_trash()` posts FR-038 with
 `IS_SD_CARD=false`. ([client], [ops])
 
-**FR-048 - Upload (client).** `upload(directory, name, reader, length, overwrite, progress)` first stats the
-target (FR-045): a folder named `name` is `IsDirectory`, and an existing file is `AlreadyExists`
+**FR-048 - Upload (client).** `upload(target, reader, length, overwrite, progress)` first stats the
+target (FR-045): a folder there is `IsDirectory`, and an existing file is `AlreadyExists`
 under `Overwrite::Fail` or moved to the trash under `Overwrite::Replace`. It
 then streams one multipart part of exactly `length` bytes, named per FR-035
-with the raw UTF-8 `name`, and requires the target to stat as a file of that
+with the raw UTF-8 final name of `target`, and requires the target to stat as a file of that
 size afterwards. A missing folder is created by the server. `progress` receives the bytes read so far, and `Break` ends the
 request with `Cancelled`. When the body fails or is cancelled, the client polls
 the target for up to 2 s and moves the partial file of FR-035 to the trash, as
 a best effort. ([client], [upload])
 
 **FR-049 - Copy and move (client).** `copy_file` and `move_file` take a file
-and a destination folder and keep the name; `copy_dir` and `move_dir` take a
+and its full target path, whose name must match (FR-036 cannot rename), or they
+fail with `RenameUnsupported`; `copy_dir` and `move_dir` take a
 folder and the full destination path. The client checks both sides first and
 fails on the same folder, a folder where a file is expected, a missing source,
 and a clash under `Overwrite::Fail`; under `Replace` it trashes the clashing

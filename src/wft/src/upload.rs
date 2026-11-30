@@ -63,9 +63,9 @@ impl<R: AsyncRead + Unpin> AsyncRead for ProgressReader<R> {
 }
 
 impl Wft {
-    /// Uploads `length` bytes from `reader` as a file named `name` in a folder.
+    /// Uploads `length` bytes from `reader` as the file at `target`.
     ///
-    /// `directory` is relative to the selected storage root; the server creates it
+    /// `target` is relative to the selected storage root; the server creates its folder
     /// when missing. `progress` receives the
     /// total bytes read so far; return [`ControlFlow::Break`] to cancel with
     /// [`Error::Cancelled`]. The server never replaces a file, so
@@ -79,13 +79,13 @@ impl Wft {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::IsDirectory`] when `name` is a folder, [`Error::AlreadyExists`]
+    /// Returns [`Error::InvalidPath`] for an empty or unsafe target or a missing final name,
+    /// [`Error::IsDirectory`] when `target` is a folder, [`Error::AlreadyExists`]
     /// for a clash under [`Overwrite::Fail`], and [`Error::NotApplied`] when the
     /// uploaded file is absent or has another size afterwards.
     pub async fn upload<R>(
         &self,
-        directory: impl AsRef<str>,
-        name: &str,
+        target: impl AsRef<str>,
         reader: R,
         length: u64,
         overwrite: Overwrite,
@@ -94,14 +94,14 @@ impl Wft {
     where
         R: AsyncRead + Send + Unpin + 'static,
     {
+        let raw_target = target.as_ref();
+        let (_, name) = raw_target.rsplit_once('/').unwrap_or(("", raw_target));
         let name = path::name(name)?;
-        let directory = path::segments(directory.as_ref())?;
-        let target = directory
-            .iter()
-            .copied()
-            .chain([name])
-            .collect::<Vec<_>>()
-            .join("/");
+        let segments = path::segments(raw_target)?;
+        let (_, directory) = segments
+            .split_last()
+            .ok_or_else(|| Error::InvalidPath(raw_target.to_owned()))?;
+        let target = segments.join("/");
 
         match self.stat(&target).await? {
             None => {}
@@ -124,7 +124,7 @@ impl Wft {
         let form = Form::new().part("file", part).percent_encode_noop();
         let request = self
             .upload_client
-            .post(self.folder_url(&directory)?)
+            .post(self.folder_url(directory)?)
             .multipart(form);
         let reply = match send(request).await {
             Ok(reply) => reply,

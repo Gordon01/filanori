@@ -19,7 +19,7 @@ fn absolute(wft: &Wft, path: &str) -> String {
 }
 
 async fn download(wft: &Wft, path: &str, offset: u64) -> wft::Result<Vec<u8>> {
-    let mut download = wft.download(absolute(wft, path), offset).await?;
+    let mut download = wft.download(path, offset).await?;
     let mut content = Vec::new();
     while let Some(chunk) = download.chunk().await? {
         content.extend_from_slice(&chunk);
@@ -35,8 +35,7 @@ async fn upload(
     overwrite: Overwrite,
 ) -> wft::Result<()> {
     wft.upload(
-        directory,
-        name,
+        format!("{directory}/{name}"),
         Cursor::new(content.to_vec()),
         content.len() as u64,
         overwrite,
@@ -99,8 +98,7 @@ async fn workflow(wft: &Wft) -> wft::Result<()> {
 
     let cancelled = wft
         .upload(
-            SCRATCH,
-            "wftr-cancelled.bin",
+            format!("{SCRATCH}/wftr-cancelled.bin"),
             Cursor::new(vec![0; 4 << 20]),
             4 << 20,
             Overwrite::Fail,
@@ -141,21 +139,38 @@ async fn workflow(wft: &Wft) -> wft::Result<()> {
     )
     .await?;
 
-    wft.copy_file(format!("{a}/wftr-one.txt"), &b, Overwrite::Fail)
-        .await?;
+    wft.copy_file(
+        format!("{a}/wftr-one.txt"),
+        format!("{b}/wftr-one.txt"),
+        Overwrite::Fail,
+    )
+    .await?;
     assert!(matches!(
-        wft.copy_file(format!("{a}/wftr-one.txt"), &b, Overwrite::Fail)
-            .await,
+        wft.copy_file(
+            format!("{a}/wftr-one.txt"),
+            format!("{b}/wftr-one.txt"),
+            Overwrite::Fail
+        )
+        .await,
         Err(Error::AlreadyExists(_))
     ));
     assert!(matches!(
-        wft.copy_file(format!("{a}/sub"), &b, Overwrite::Fail).await,
+        wft.copy_file(format!("{a}/sub"), format!("{b}/sub"), Overwrite::Fail)
+            .await,
         Err(Error::IsDirectory(_))
     ));
-    wft.copy_file(format!("{a}/wftr-one.txt"), &b, Overwrite::Replace)
-        .await?;
-    wft.move_file(format!("{a}/wftr-noext"), &b, Overwrite::Fail)
-        .await?;
+    wft.copy_file(
+        format!("{a}/wftr-one.txt"),
+        format!("{b}/wftr-one.txt"),
+        Overwrite::Replace,
+    )
+    .await?;
+    wft.move_file(
+        format!("{a}/wftr-noext"),
+        format!("{b}/wftr-noext"),
+        Overwrite::Fail,
+    )
+    .await?;
     assert!(wft.stat(format!("{a}/wftr-noext")).await?.is_none());
     assert_eq!(download(wft, &format!("{b}/wftr-noext"), 0).await?, b"none");
     assert_eq!(
@@ -271,16 +286,42 @@ async fn invalid_paths_and_failed_checks_send_no_change() {
         wft.copy_dir("", "x", Overwrite::Fail).await,
         Err(Error::InvalidPath(_))
     ));
+    assert!(matches!(
+        wft.move_file("a/x.txt", "c/y.txt", Overwrite::Fail).await,
+        Err(Error::RenameUnsupported(path)) if path == "c/y.txt"
+    ));
+    for invalid in ["", "/", "a/../x", "a/x\n"] {
+        assert!(
+            matches!(wft.download(invalid, 0).await, Err(Error::InvalidPath(_))),
+            "{invalid:?}"
+        );
+    }
+    for invalid in ["", "/", "a/", "a/.", "a/..", "a/name\""] {
+        assert!(
+            matches!(
+                wft.upload(
+                    invalid,
+                    Cursor::new(b"x".to_vec()),
+                    1,
+                    Overwrite::Fail,
+                    |_| ControlFlow::Continue(())
+                )
+                .await,
+                Err(Error::InvalidPath(_))
+            ),
+            "{invalid:?}"
+        );
+    }
     assert!(
         server.take_requests().is_empty(),
         "invalid paths must not reach the server"
     );
 
     let checks = [
-        wft.copy_file("a/x.txt", "b", Overwrite::Fail).await,
-        wft.copy_file("a/x.txt", "a", Overwrite::Fail).await,
-        wft.copy_file("a/none", "c", Overwrite::Fail).await,
-        wft.copy_file("c", "a", Overwrite::Fail).await,
+        wft.copy_file("a/x.txt", "b/x.txt", Overwrite::Fail).await,
+        wft.copy_file("a/x.txt", "a/x.txt", Overwrite::Fail).await,
+        wft.copy_file("a/none", "c/none", Overwrite::Fail).await,
+        wft.copy_file("c", "a/c", Overwrite::Fail).await,
         wft.move_dir("a", "a", Overwrite::Fail).await,
     ];
     assert!(checks.iter().all(Result::is_err), "{checks:?}");
@@ -301,9 +342,9 @@ async fn a_copy_or_move_the_server_ignored_is_not_applied() {
     server.add_dir("b");
     server.ignore_copy_move(true);
 
-    let copy = wft.copy_file("a/x.txt", "b", Overwrite::Fail).await;
+    let copy = wft.copy_file("a/x.txt", "b/x.txt", Overwrite::Fail).await;
     assert!(matches!(copy, Err(Error::NotApplied(path)) if path == "b/x.txt"));
-    let moved = wft.move_file("a/x.txt", "b", Overwrite::Fail).await;
+    let moved = wft.move_file("a/x.txt", "b/x.txt", Overwrite::Fail).await;
     assert!(matches!(moved, Err(Error::NotApplied(_))));
 }
 
@@ -313,8 +354,7 @@ async fn uploads_check_the_target_without_listing_its_folder() {
     let wft = connect(&server).await;
     let put = |overwrite| {
         wft.upload(
-            "Download",
-            "a",
+            "Download/a",
             Cursor::new(b"x".to_vec()),
             1,
             overwrite,
@@ -343,10 +383,10 @@ async fn file_copies_and_moves_list_neither_folder() {
     server.add_file("a/x.txt", b"x");
     server.add_file("a/y.txt", b"y");
     server.take_requests();
-    wft.copy_file("a/x.txt", "b/new", Overwrite::Fail)
+    wft.copy_file("a/x.txt", "b/new/x.txt", Overwrite::Fail)
         .await
         .unwrap();
-    wft.move_file("a/y.txt", "b/new", Overwrite::Fail)
+    wft.move_file("a/y.txt", "b/new/y.txt", Overwrite::Fail)
         .await
         .unwrap();
     assert_eq!(
@@ -367,8 +407,7 @@ async fn a_short_upload_reader_stores_nothing() {
     server.add_dir("docs");
     let result = wft
         .upload(
-            "docs",
-            "a.txt",
+            "docs/a.txt",
             Cursor::new(vec![1, 2]),
             5,
             Overwrite::Fail,
@@ -386,7 +425,7 @@ async fn download_restarts_when_range_is_ignored_and_reports_statuses() {
     server.add_file("f.bin", b"0123456789");
 
     server.ignore_range(true);
-    let restarted = wft.download(absolute(&wft, "f.bin"), 4).await.unwrap();
+    let restarted = wft.download("f.bin", 4).await.unwrap();
     assert_eq!((restarted.offset(), restarted.total_size()), (0, Some(10)));
     assert_eq!(download(&wft, "f.bin", 4).await.unwrap(), b"0123456789");
     server.ignore_range(false);

@@ -1,7 +1,6 @@
 //! Streaming downloads and uploads that report progress to the host.
 
-use super::{Error, Plugin, lock};
-use crate::remote_path::DevicePath;
+use super::{Error, Plugin, file_path, invalid_path, lock, resolve_device};
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Seek, SeekFrom, Write},
@@ -22,7 +21,7 @@ use wfx::{FileError, HostCallbacks, TransferOptions};
 const UPLOAD_REPORT_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Reports one transfer's completion to the host and relays its abort request.
-struct Progress {
+pub(super) struct Progress {
     callbacks: Option<HostCallbacks>,
     source: String,
     target: String,
@@ -52,7 +51,7 @@ impl Progress {
 }
 
 impl Plugin {
-    fn progress(&self, source: &str, target: &str) -> Progress {
+    pub(super) fn progress(&self, source: &str, target: &str) -> Progress {
         Progress {
             callbacks: *lock(&self.callbacks),
             source: source.to_owned(),
@@ -65,22 +64,22 @@ impl Plugin {
     ///
     /// The local file is touched only after the device accepts the request. A failed
     /// or aborted download keeps the bytes received so far, so the host can offer to resume.
-    pub(crate) fn get(
+    pub(super) fn get(
         &self,
-        remote: &DevicePath,
-        remote_name: &str,
+        remote: &str,
         local: &Path,
         options: TransferOptions,
     ) -> Result<(), Error> {
         let _span = tracing::info_span!(
             "get_file",
-            address = %remote.address,
-            remote_path = %remote.path,
+            remote,
             local_path = %local.display(),
             overwrite = options.overwrite,
             resume = options.resume
         )
         .entered();
+        let (address, path) =
+            resolve_device(remote, file_path).ok_or_else(|| invalid_path(remote))?;
         let resume_from = match fs::metadata(local) {
             Ok(metadata) if options.resume && metadata.is_file() => metadata.len(),
             Ok(metadata) if !options.overwrite => {
@@ -96,14 +95,13 @@ impl Plugin {
         };
         let exclusive = !options.overwrite && !options.resume;
 
-        let client = self.client(remote.address)?;
-        let device_path = absolute(&client, &remote.path);
-        let mut progress = self.progress(remote_name, &local.to_string_lossy());
+        let client = self.client(address)?;
+        let mut progress = self.progress(remote, &local.to_string_lossy());
         self.runtime.block_on(async {
-            let mut download = match client.download(&device_path, resume_from).await {
+            let mut download = match client.download(path, resume_from).await {
                 // The local file is already as long as the device's file, or longer.
                 Err(WftError::HttpStatus { status: 416, .. }) if resume_from > 0 => {
-                    client.download(&device_path, 0).await?
+                    client.download(path, 0).await?
                 }
                 result => result?,
             };
@@ -125,21 +123,21 @@ impl Plugin {
     }
 
     /// Uploads a local file into an existing device directory.
-    pub(crate) fn put(
+    pub(super) fn put(
         &self,
         local: &Path,
-        remote: &DevicePath,
-        remote_name: &str,
+        remote: &str,
         options: TransferOptions,
     ) -> Result<(), Error> {
         let _span = tracing::info_span!(
             "put_file",
-            address = %remote.address,
-            remote_path = %remote.path,
+            remote,
             local_path = %local.display(),
             overwrite = options.overwrite
         )
         .entered();
+        let (address, path) =
+            resolve_device(remote, file_path).ok_or_else(|| invalid_path(remote))?;
         if options.resume {
             return Err(Error::Operation(FileError::Unsupported));
         }
@@ -154,11 +152,11 @@ impl Plugin {
         } else {
             Overwrite::Fail
         };
-        let client = self.client(remote.address)?;
-        let mut progress = self.progress(&local.to_string_lossy(), remote_name);
+        let client = self.client(address)?;
+        let mut progress = self.progress(&local.to_string_lossy(), remote);
         self.runtime.block_on(async {
             let file = tokio::fs::File::from_std(file);
-            upload(&client, remote, file, length, overwrite, &mut progress).await?;
+            upload(&client, path, file, length, overwrite, &mut progress).await?;
             info!(size = length, "uploaded WFT file");
             Ok(())
         })
@@ -167,42 +165,26 @@ impl Plugin {
     /// Streams a device file to another device, then trashes the source for a move.
     ///
     /// The bytes pass through memory only, and the target may have another name.
-    pub(crate) fn relay(
+    pub(super) fn relay(
         &self,
-        (old, old_name): (&DevicePath, &str),
-        (new, new_name): (&DevicePath, &str),
+        (source, old_path): (&Wft, &str),
+        (target, new_path): (&Wft, &str),
         is_move: bool,
-        overwrite: bool,
+        overwrite: Overwrite,
+        mut progress: Progress,
     ) -> Result<(), Error> {
-        let _span = tracing::info_span!(
-            "relay",
-            from = %old.address,
-            old = %old.path,
-            to = %new.address,
-            new = %new.path,
-            is_move,
-            overwrite
-        )
-        .entered();
-        let overwrite = if overwrite {
-            Overwrite::Replace
-        } else {
-            Overwrite::Fail
-        };
-        let source = self.client(old.address)?;
-        let target = self.client(new.address)?;
-        let mut progress = self.progress(old_name, new_name);
+        let _span = tracing::info_span!("relay").entered();
         self.runtime.block_on(async {
-            let length = match source.stat(&old.path).await.map_err(Error::from)? {
+            let length = match source.stat(old_path).await.map_err(Error::from)? {
                 None => return Err(Error::NotFound),
                 // The host creates the directory and relays its files one by one.
                 Some(Stat::Directory) => return Err(Error::Operation(FileError::Unsupported)),
                 Some(Stat::File { size }) => size,
             };
-            let download = source.download(absolute(&source, &old.path), 0).await?;
+            let download = source.download(old_path, 0).await?;
             upload(
-                &target,
-                new,
+                target,
+                new_path,
                 download.into_reader(),
                 length,
                 overwrite,
@@ -210,7 +192,7 @@ impl Plugin {
             )
             .await?;
             if is_move {
-                source.trash([&old.path]).await.map_err(Error::modify)?;
+                source.trash([old_path]).await.map_err(Error::modify)?;
             }
             info!(size = length, "relayed WFT file");
             Ok(())
@@ -218,21 +200,15 @@ impl Plugin {
     }
 }
 
-/// The server path of a storage-relative device path, as [`Wft::download`] expects.
-fn absolute(client: &Wft, path: &str) -> String {
-    format!("{}/{path}", client.root().trim_end_matches('/'))
-}
-
-/// Uploads `length` bytes from `reader` to `remote`, reporting progress from this thread.
+/// Uploads `length` bytes from `reader` to `path`, reporting progress from this thread.
 async fn upload(
     client: &Wft,
-    remote: &DevicePath,
+    path: &str,
     reader: impl AsyncRead + Send + Unpin + 'static,
     length: u64,
     overwrite: Overwrite,
     progress: &mut Progress,
 ) -> Result<(), Error> {
-    let (directory, name) = remote.split_name();
     let sent = Arc::new(AtomicU64::new(0));
     let cancelled = Arc::new(AtomicBool::new(false));
     // The body is read on runtime threads, but the host must be called from this one.
@@ -247,7 +223,7 @@ async fn upload(
             }
         }
     };
-    let upload = client.upload(directory, name, reader, length, overwrite, observe);
+    let upload = client.upload(path, reader, length, overwrite, observe);
     tokio::pin!(upload);
     let mut ticker = tokio::time::interval(UPLOAD_REPORT_INTERVAL);
     let result = loop {

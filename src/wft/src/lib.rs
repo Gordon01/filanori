@@ -28,6 +28,8 @@ use tracing::{debug, info, trace};
 mod discovery;
 pub use discovery::{DiscoveredServer, discover};
 
+/// Port the WFT app listens on unless configured otherwise.
+pub const DEFAULT_PORT: u16 = 1234;
 /// Largest `/api/ping` response body accepted before validation.
 const MAX_PING_BODY: usize = 64;
 /// Time allowed to open a TCP connection to the server.
@@ -340,6 +342,9 @@ pub enum Error {
     /// The path or name cannot be sent safely.
     #[error("{0:?} is not a valid path")]
     InvalidPath(String),
+    /// A file copy or move named a target with another name, which the server cannot do.
+    #[error("cannot rename a file to {0:?} while copying or moving it")]
+    RenameUnsupported(String),
     /// The server answered with success, but a listing shows no effect.
     #[error("server accepted the request but did not apply it: {0}")]
     NotApplied(String),
