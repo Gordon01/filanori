@@ -114,7 +114,7 @@ fn finalize() {
     FINALIZE_CALLS.fetch_add(1, Ordering::SeqCst);
 }
 
-wfx::export!(Fixture, full, finalize = finalize);
+wfx::export!(Fixture, get, put, mkdir, execute, finalize = finalize);
 
 struct Listing(Option<NonNull<std::ffi::c_void>>);
 
@@ -213,7 +213,7 @@ impl Drop for TempDir {
 }
 
 #[test]
-fn full_export_forwards_finalization() {
+fn finalize_export_forwards_finalization() {
     ExtensionFinalize();
     assert_eq!(FINALIZE_CALLS.load(Ordering::SeqCst), 1);
 }
@@ -343,7 +343,7 @@ fn backend_metadata_survives_shared_enumeration() {
 }
 
 #[test]
-fn optional_exports_forward_uploads_and_execution_and_reject_defaults() {
+fn selected_exports_forward_uploads_and_execution_and_reject_defaults() {
     let dir = TempDir::new();
     let source = dir.0.join("upload.txt");
     let target = dir.0.join("remote.txt");

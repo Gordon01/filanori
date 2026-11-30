@@ -21,6 +21,19 @@ pub struct HostCallbacks {
 }
 
 impl HostCallbacks {
+    /// Reports transfer progress. Treat any nonzero host result as cancellation;
+    /// `None` means no progress callback is installed.
+    ///
+    /// ```
+    /// use wfx::{FileError, HostCallbacks};
+    ///
+    /// fn report(callbacks: &HostCallbacks) -> Result<(), FileError> {
+    ///     if callbacks.progress(Some("source"), Some("target"), 50).is_some_and(|code| code != 0) {
+    ///         return Err(FileError::Aborted);
+    ///     }
+    ///     Ok(())
+    /// }
+    /// ```
     pub fn progress(
         &self,
         source: Option<&str>,

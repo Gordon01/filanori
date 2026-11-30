@@ -857,16 +857,11 @@ fn s10_reopening_a_root_skips_initialization() {
 }
 
 #[test]
-fn s10_icon_request_is_small_and_background() {
+fn s10_uses_default_icon_when_plugin_does_not_export_custom_icons() {
     let session = open(&json!({}));
     let icon = session.source.module().extract_icon("/files/a", 16);
     assert_eq!(icon.result, 0);
-    assert_eq!(
-        take(),
-        [
-            json!({"fn": "FsExtractCustomIconW", "remote": "/files/a", "flags": 3, "size": 16, "format": 0, "ret": 0})
-        ]
-    );
+    assert!(take().is_empty());
 }
 
 #[test]

@@ -2,9 +2,7 @@
 
 use std::ffi::c_char;
 
-use crate::abi::{
-    Bool, CryptProc, DefaultParams, FS_ICON_USEDEFAULT, LogProc, ProgressProc, RequestProc, WfxIcon,
-};
+use crate::abi::{Bool, CryptProc, DefaultParams, LogProc, ProgressProc, RequestProc};
 use crate::{Argument as A, Call, CryptCallback, FileSystem, HostCallbacks};
 
 use super::{error, result, text};
@@ -136,33 +134,4 @@ pub fn links<B: FileSystem>(backend: &B) -> Bool {
         i32::from(backend.links_to_local_files()),
         forced,
     )
-}
-
-pub unsafe fn icon<B: FileSystem>(
-    backend: &B,
-    remote: *mut u16,
-    flags: i32,
-    icon: *mut WfxIcon,
-) -> i32 {
-    let Some(remote) = (unsafe { text(remote) }) else {
-        return FS_ICON_USEDEFAULT;
-    };
-    if icon.is_null() {
-        error("null WFX icon descriptor");
-        return FS_ICON_USEDEFAULT;
-    }
-    // SAFETY: the host supplies a valid icon descriptor.
-    let icon = unsafe { icon.read_unaligned() };
-    let call = Call {
-        name: "FsExtractCustomIconW",
-        arguments: &[
-            ("remote", A::Text(Some(&remote))),
-            ("flags", A::Int(flags.into())),
-            ("size", A::Uint(icon.size as u64)),
-            ("format", A::Uint(icon.format as u64)),
-        ],
-    };
-    let forced = backend.before_call(&call);
-    backend.icon(&remote, flags, icon.size, icon.format);
-    result(backend, &call, FS_ICON_USEDEFAULT, forced)
 }

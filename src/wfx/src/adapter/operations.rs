@@ -7,46 +7,21 @@ use crate::{Argument as A, Call, Execution, FileSystem};
 
 use super::{error, result, text};
 
-#[derive(Clone, Copy)]
-pub enum PathOperation {
-    Mkdir,
-    Delete,
-    RemoveDir,
-    Disconnect,
-}
-
 pub unsafe fn path_operation<B: FileSystem>(
     backend: &B,
     path: *const u16,
-    operation: PathOperation,
+    name: &'static str,
+    operation: impl FnOnce(&B, &str) -> Result<(), B::Error>,
 ) -> Bool {
     let Some(path) = (unsafe { text(path) }) else {
         return 0;
-    };
-    let name = match operation {
-        PathOperation::Mkdir => "FsMkDirW",
-        PathOperation::Delete => "FsDeleteFileW",
-        PathOperation::RemoveDir => "FsRemoveDirW",
-        PathOperation::Disconnect => "FsDisconnectW",
     };
     let call = Call {
         name,
         arguments: &[("path", A::Text(Some(&path)))],
     };
     let forced = backend.before_call(&call);
-    let response = match operation {
-        PathOperation::Mkdir => backend.mkdir(&path),
-        PathOperation::Delete => backend.delete(&path),
-        PathOperation::RemoveDir => backend.remove_dir(&path),
-        PathOperation::Disconnect => backend.disconnect(&path),
-    };
-    let code = match response {
-        Ok(()) => 1,
-        Err(e) => {
-            error(e);
-            0
-        }
-    };
+    let code = bool_result(operation(backend, &path));
     result(backend, &call, code, forced)
 }
 
@@ -62,13 +37,7 @@ pub unsafe fn set_attr<B: FileSystem>(backend: &B, path: *const u16, attributes:
         ],
     };
     let forced = backend.before_call(&call);
-    let code = match backend.set_attr(&path, attributes as u32) {
-        Ok(()) => 1,
-        Err(e) => {
-            error(e);
-            0
-        }
-    };
+    let code = bool_result(backend.set_attr(&path, attributes as u32));
     result(backend, &call, code, forced)
 }
 
@@ -106,13 +75,7 @@ pub unsafe fn set_time<B: FileSystem>(
         ],
     };
     let forced = backend.before_call(&call);
-    let code = match backend.set_time(&path, times) {
-        Ok(()) => 1,
-        Err(e) => {
-            error(e);
-            0
-        }
-    };
+    let code = bool_result(backend.set_time(&path, times));
     result(backend, &call, code, forced)
 }
 
@@ -137,12 +100,12 @@ pub unsafe fn execute<B: FileSystem>(backend: &B, remote: *mut u16, verb: *const
             (FS_EXEC_ERROR, None)
         }
     };
-    let code = forced.unwrap_or(code);
-    if code == FS_EXEC_SYMLINK
-        && let Some(target) = target
-    {
+    let mut code = forced.unwrap_or(code);
+    if code == FS_EXEC_SYMLINK {
         // SAFETY: WFX execution supplies MAX_PATH writable units.
-        unsafe { write_wide(remote, MAX_PATH, &target) };
+        if !target.is_some_and(|target| unsafe { write_wide(remote, MAX_PATH, &target) }) {
+            code = FS_EXEC_ERROR;
+        }
     }
     backend.after_call(&call, code);
     code
@@ -167,26 +130,43 @@ pub unsafe fn local_name<B: FileSystem>(backend: &B, remote: *mut u16, max_len: 
             None
         }
     };
-    let code = forced.unwrap_or(i32::from(local.is_some()));
-    if code != 0
-        && let Some(local) = local
-    {
+    let mut code = forced.unwrap_or(i32::from(local.is_some()));
+    if code != 0 {
         // SAFETY: the caller supplies max_len writable units.
-        unsafe { write_wide(remote, usize::try_from(max_len).unwrap_or(0), &local) };
+        if !local.is_some_and(|local| unsafe {
+            write_wide(remote, usize::try_from(max_len).unwrap_or(0), &local)
+        }) {
+            code = 0;
+        }
     }
     backend.after_call(&call, code);
     code
 }
 
-unsafe fn write_wide(pointer: *mut u16, capacity: usize, text: &str) {
+unsafe fn write_wide(pointer: *mut u16, capacity: usize, text: &str) -> bool {
     if capacity == 0 || pointer.is_null() {
         error("invalid WFX output buffer");
-        return;
+        return false;
     }
-    let units: Vec<u16> = text.encode_utf16().take(capacity - 1).collect();
+    let units: Vec<u16> = text.encode_utf16().collect();
+    if units.len() >= capacity {
+        error("WFX output does not fit the host buffer");
+        return false;
+    }
     // SAFETY: the caller guarantees capacity writable units.
     unsafe {
         pointer.copy_from_nonoverlapping(units.as_ptr(), units.len());
         pointer.add(units.len()).write(0);
+    }
+    true
+}
+
+fn bool_result<E: std::fmt::Display>(response: Result<(), E>) -> Bool {
+    match response {
+        Ok(()) => 1,
+        Err(err) => {
+            error(err);
+            0
+        }
     }
 }

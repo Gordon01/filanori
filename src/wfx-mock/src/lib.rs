@@ -59,7 +59,24 @@ mod control;
 #[allow(unsafe_code)]
 mod tests;
 
-wfx::export!(backend::Backend, full);
+wfx::export!(
+    backend::Backend,
+    get,
+    put,
+    rename,
+    mkdir,
+    delete,
+    remove_dir,
+    disconnect,
+    set_attr,
+    set_time,
+    execute,
+    status,
+    crypt,
+    default_params,
+    background,
+    temporary_panel,
+);
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]

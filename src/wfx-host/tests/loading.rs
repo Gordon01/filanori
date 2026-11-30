@@ -34,6 +34,46 @@ fn build(name: &str, configs: &[&str]) -> PathBuf {
     path
 }
 
+fn build_browse_example() -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("loading")
+        .join("browse-example");
+    fs::create_dir_all(&dir).unwrap();
+    let target_dir = dir.join("target");
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../wfx/Cargo.toml");
+    let output = Command::new("cargo")
+        .args([
+            "build",
+            "--locked",
+            "--offline",
+            "--message-format=json",
+            "--manifest-path",
+        ])
+        .arg(manifest)
+        .args(["--example", "browse-only", "--target-dir"])
+        .arg(&target_dir)
+        .output()
+        .expect("cargo builds the example plugin");
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|message| {
+            message["reason"] == "compiler-artifact" && message["target"]["name"] == "browse-only"
+        })
+        .and_then(|message| message["filenames"].as_array().cloned())
+        .and_then(|files| {
+            files.into_iter().find_map(|file| {
+                let path = PathBuf::from(file.as_str()?);
+                (path
+                    .extension()
+                    .is_some_and(|ext| ext == DLL_SUFFIX.trim_start_matches('.')))
+                .then_some(path)
+            })
+        })
+        .expect("Cargo emits the example cdylib path")
+}
+
 fn open(path: &Path) -> Result<FileSource, LoadError> {
     let config = Config {
         ini_path: "wfx.ini".into(),
@@ -103,6 +143,26 @@ fn capabilities_follow_optional_exports() {
     let source = open(&build("get", &["wide", "get"])).unwrap();
     let caps = source.capabilities();
     assert!(caps.copy_out && !caps.copy_in && !caps.copy && !caps.move_);
+
+    let source = open(&build("put", &["wide", "put"])).unwrap();
+    let caps = source.capabilities();
+    assert!(caps.copy_in && !caps.copy_out && !caps.copy && !caps.move_);
+}
+
+#[test]
+fn browse_only_example_loads_and_exposes_only_browsing() {
+    let source = open(&build_browse_example()).unwrap();
+    let caps = source.capabilities();
+    assert!(caps.list && caps.calc_statistics);
+    assert!(!caps.copy_out && !caps.copy_in && !caps.copy && !caps.move_);
+
+    let names: Vec<_> = source
+        .list("/")
+        .unwrap()
+        .into_iter()
+        .map(|file| file.name)
+        .collect();
+    assert!(names.iter().any(|name| name == "hello.txt"));
 }
 
 #[test]

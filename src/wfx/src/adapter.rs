@@ -6,9 +6,9 @@ mod listing;
 mod operations;
 mod transfer;
 
-pub use host::{background, crypt, default_params, icon, init, links, root_name, status};
+pub use host::{background, crypt, default_params, init, links, root_name, status};
 pub use listing::{close, first, next};
-pub use operations::{PathOperation, execute, local_name, path_operation, set_attr, set_time};
+pub use operations::{execute, local_name, path_operation, set_attr, set_time};
 pub use transfer::{get, put, rename};
 
 use crate::{Call, FileSystem, abi::read_wide};

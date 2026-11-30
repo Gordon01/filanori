@@ -23,7 +23,10 @@ pub trait FileSystem {
     /// Lists an uninterpreted remote path; an empty result ends enumeration.
     fn list(&self, path: &str) -> Result<Vec<Entry>, Self::Error>;
     /// Downloads a remote file, replacing the local destination only when requested.
-    fn get(&self, remote: &str, local: &Path, overwrite: bool) -> Result<(), Self::Error>;
+    /// Unsupported by default; export `get` only when implemented.
+    fn get(&self, _remote: &str, _local: &Path, _overwrite: bool) -> Result<(), Self::Error> {
+        Err(FileError::Unsupported.into())
+    }
 
     /// Dynamic root name; defaults to [`Self::ROOT_NAME`].
     fn root_name(&self) -> String {
@@ -112,8 +115,6 @@ pub trait FileSystem {
     fn links_to_local_files(&self) -> bool {
         false
     }
-    /// Icon request notification; the shared adapter uses the host's default icon.
-    fn icon(&self, _remote: &str, _flags: i32, _size: usize, _format: usize) {}
     /// Optional fault injection before an ABI call; `None` uses the backend result.
     ///
     /// Nonzero file-operation overrides skip the backend operation. Other overrides

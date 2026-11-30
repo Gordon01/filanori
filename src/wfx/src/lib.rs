@@ -4,6 +4,8 @@
 //! Operations use UTF-16 `W` exports; there is no ANSI fallback.
 //! Backends interpret paths and report operation errors; WFX handles the ABI.
 //! See the crate README for the implementation checklist and compatibility limits.
+//! The minimal [`FileSystem`] implementation is in the
+//! [`browse-only example`](https://github.com/Gordon01/filanori/blob/master/src/wfx/examples/browse_only.rs).
 
 mod filesystem;
 pub use filesystem::FileSystem;

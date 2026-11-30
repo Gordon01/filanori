@@ -55,3 +55,9 @@ pub unsafe extern "C" fn FsFindClose(_: *mut c_void) -> i32 {
 pub unsafe extern "C" fn FsGetFileW(_: *const u16, _: *const u16, _: i32, _: *mut c_void) -> i32 {
     6
 }
+
+#[cfg(put)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn FsPutFileW(_: *const u16, _: *const u16, _: i32) -> i32 {
+    0
+}
