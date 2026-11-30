@@ -1,6 +1,11 @@
 # Filanori
 
-Filanori is a read-only Double Commander filesystem plugin for browsing and downloading files from the [WiFi File Transfer Android app](https://play.google.com/store/apps/details?id=com.techprd.filetransfer) over Wi-Fi. Build it with `nix build .#filanori`, then add `result/filanori.wfx` in Double Commander's filesystem-plugin settings.
+Filanori is a Double Commander filesystem plugin for browsing, downloading,
+uploading, and managing files on devices running the
+[WiFi File Transfer Android app](https://play.google.com/store/apps/details?id=com.techprd.filetransfer)
+over Wi-Fi. It can also copy or move files and directories between devices.
+Build it with `nix build .#filanori`, then add `result/filanori.wfx` in Double
+Commander's filesystem-plugin settings.
 
 ## Using Filanori
 

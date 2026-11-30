@@ -607,7 +607,9 @@ leading slash and sends `GET`, with `Range: bytes={offset}-` when `offset` is
 above zero. A `206` reports the offset and, from `Content-Range` or the length,
 the total size. A `200` reports offset zero, so a caller sees that the server
 ignored the range and restarts the file. `chunk()` reads the body without
-buffering it. Other statuses follow FR-019. ([client], [download])
+buffering it; `into_reader()` consumes the remaining body as an async reader for
+streaming into an upload or another consumer. Other statuses follow FR-019.
+([client], [download])
 
 **FR-047 - Folders and trash (client).** `mkdir(path)` follows FR-034: `201`
 succeeds, `409` is `AlreadyExists` for a folder or a file, and `400 Parent folder does not exist` is `NotFound`. `trash(paths)` posts FR-037 with absolute paths
