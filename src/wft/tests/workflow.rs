@@ -280,7 +280,7 @@ async fn invalid_paths_and_failed_checks_send_no_change() {
         wft.copy_file("a/x.txt", "b", Overwrite::Fail).await,
         wft.copy_file("a/x.txt", "a", Overwrite::Fail).await,
         wft.copy_file("a/none", "c", Overwrite::Fail).await,
-        wft.copy_file("a/x.txt", "missing", Overwrite::Fail).await,
+        wft.copy_file("c", "a", Overwrite::Fail).await,
         wft.move_dir("a", "a", Overwrite::Fail).await,
     ];
     assert!(checks.iter().all(Result::is_err), "{checks:?}");
@@ -288,7 +288,7 @@ async fn invalid_paths_and_failed_checks_send_no_change() {
         server
             .take_requests()
             .iter()
-            .all(|request| request.starts_with("GET "))
+            .all(|request| request.starts_with("GET ") || request.starts_with("HEAD "))
     );
     assert_eq!(server.file_names(), ["a/x.txt", "b/x.txt"]);
 }
@@ -334,6 +334,30 @@ async fn uploads_check_the_target_without_listing_its_folder() {
         "{requests:#?}"
     );
     assert!(requests.iter().any(|request| request.starts_with("HEAD ")));
+}
+
+#[tokio::test]
+async fn file_copies_and_moves_list_neither_folder() {
+    let server = Server::start();
+    let wft = connect(&server).await;
+    server.add_file("a/x.txt", b"x");
+    server.add_file("a/y.txt", b"y");
+    server.take_requests();
+    wft.copy_file("a/x.txt", "b/new", Overwrite::Fail)
+        .await
+        .unwrap();
+    wft.move_file("a/y.txt", "b/new", Overwrite::Fail)
+        .await
+        .unwrap();
+    assert_eq!(
+        server.file_names(),
+        ["a/x.txt", "b/new/x.txt", "b/new/y.txt"]
+    );
+    let requests = server.take_requests();
+    for folder in ["a", "b/new"] {
+        let listing = format!("GET /api/directory{}", absolute(&wft, folder));
+        assert!(!requests.contains(&listing), "{requests:#?}");
+    }
 }
 
 #[tokio::test]

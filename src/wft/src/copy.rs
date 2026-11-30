@@ -1,8 +1,9 @@
 //! Client-side copy and move of files and folders.
 //!
 //! The server copies and moves single files correctly, but it creates only an
-//! empty folder for a folder and never replaces a file, so this module lists
-//! both sides, checks for clashes first, and verifies the result afterwards.
+//! empty folder for a folder and never replaces a file, so this module checks
+//! for clashes first and verifies the result afterwards. Single files are
+//! checked with [`Wft::stat`], since a large folder takes seconds to list.
 
 use crate::ops::FileOperation;
 use crate::{Directory, Error, Overwrite, Result, Stat, Wft, path};
@@ -32,14 +33,15 @@ fn join(directory: &[&str], name: &str) -> String {
 }
 
 impl Wft {
-    /// Copies a file into an existing folder, keeping its name.
+    /// Copies a file into a folder, keeping its name.
     ///
-    /// Paths are relative to the selected storage root.
+    /// Paths are relative to the selected storage root; the server creates a
+    /// missing destination folder.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::NotFound`] for a missing source or destination folder,
-    /// [`Error::IsDirectory`] when the source is a folder, and
+    /// Returns [`Error::NotFound`] for a missing source, [`Error::IsDirectory`]
+    /// when the source or the destination file is a folder, and
     /// [`Error::AlreadyExists`] for a clash under [`Overwrite::Fail`] or when
     /// the destination is the source's own folder.
     pub async fn copy_file(
@@ -57,7 +59,7 @@ impl Wft {
         .await
     }
 
-    /// Moves a file into an existing folder, keeping its name.
+    /// Moves a file into a folder, keeping its name.
     ///
     /// See [`Self::copy_file`] for paths and errors.
     pub async fn move_file(
@@ -130,16 +132,45 @@ impl Wft {
             return Err(Error::InvalidPath(source.to_owned()));
         };
         let destination_dir = path::segments(destination_dir)?;
-        let listing = self.list(source_dir).await?;
-        self.transfer_batch(
-            operation,
-            source_dir,
-            &listing,
-            &[name],
-            &destination_dir,
-            overwrite,
-        )
-        .await
+        let source = segments.join("/");
+        let target = join(&destination_dir, name);
+        if source_dir == destination_dir {
+            return Err(Error::AlreadyExists(target));
+        }
+        let size = match tokio::try_join!(self.stat(&source), self.stat(&target))? {
+            (None, _) => return Err(Error::NotFound(source)),
+            (Some(Stat::Directory), _) => return Err(Error::IsDirectory(source)),
+            (_, Some(Stat::Directory)) => return Err(Error::IsDirectory(target)),
+            (_, Some(_)) if overwrite == Overwrite::Fail => {
+                return Err(Error::AlreadyExists(target));
+            }
+            (Some(Stat::File { size }), replaced) => {
+                if replaced.is_some() {
+                    self.trash([&target]).await?;
+                }
+                size
+            }
+        };
+        let body = FileOperation {
+            file_paths: &[self.absolute(&segments)],
+            destination_path: Some(&self.absolute(&destination_dir)),
+        };
+        self.post_json(operation.endpoint(), &body).await?;
+
+        // The server answers 200 whatever happened, so check both sides.
+        let (copied, remaining) = tokio::try_join!(self.stat(&target), async {
+            match operation {
+                Operation::Move => self.stat(&source).await,
+                Operation::Copy => Ok(None),
+            }
+        })?;
+        if copied != Some(Stat::File { size }) {
+            return Err(Error::NotApplied(target));
+        }
+        if remaining.is_some() {
+            return Err(Error::NotApplied(source));
+        }
+        Ok(())
     }
 
     async fn transfer_dir(
@@ -210,9 +241,6 @@ impl Wft {
         destination_dir: &[&str],
         overwrite: Overwrite,
     ) -> Result<()> {
-        if source_dir == destination_dir {
-            return Err(Error::AlreadyExists(join(destination_dir, names[0])));
-        }
         let destination = self.list(destination_dir).await?;
 
         let mut sizes = Vec::with_capacity(names.len());

@@ -629,12 +629,13 @@ a best effort. ([client], [upload])
 
 **FR-049 - Copy and move (client).** `copy_file` and `move_file` take a file
 and a destination folder and keep the name; `copy_dir` and `move_dir` take a
-folder and the full destination path. The client lists both sides first and
-fails on the same folder, a folder where a file is expected, a missing source
-or destination, and a clash under `Overwrite::Fail`; under `Replace` it trashes
-the clashing files first, so FR-036 never renames to `_copy_N`. After the
-request it checks the destination size and, for a move, that the source is
-gone. A folder is processed level by level: the destination is created or
+folder and the full destination path. The client checks both sides first and
+fails on the same folder, a folder where a file is expected, a missing source,
+and a clash under `Overwrite::Fail`; under `Replace` it trashes the clashing
+files first, so FR-036 never renames to `_copy_N`. After the request it checks
+the destination size and, for a move, that the source is gone. A single file is
+checked with `stat` (FR-045), so a missing destination folder is created by the
+server; folder contents are checked with listings. A folder is processed level by level: the destination is created or
 merged, which needs an existing parent and must not lie inside the source, files
 go in one request per folder (FR-036), and a move trashes the emptied source
 last. A failure leaves the work done so far. ([client], [copy])
