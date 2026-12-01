@@ -3,31 +3,31 @@
   perSystem =
     { pkgs, ... }:
     let
-      fast-sync = pkgs.rustPlatform.buildRustPackage {
-        pname = "fast-sync";
+      phonecp = pkgs.rustPlatform.buildRustPackage {
+        pname = "phonecp";
         version = (fromTOML (builtins.readFile ../../Cargo.toml)).workspace.package.version;
         src = ../..;
         cargoLock.lockFile = ../../Cargo.lock;
         cargoBuildFlags = [
           "-p"
-          "fast-sync"
+          "phonecp"
         ];
         cargoTestFlags = [
           "-p"
-          "fast-sync"
+          "phonecp"
         ];
 
         meta = {
-          description = "A CLI for syncing files from WiFi File Transfer";
-          mainProgram = "fast-sync";
+          description = "Resumable file copying between phones and computers";
+          mainProgram = "phonecp";
           platforms = pkgs.lib.platforms.unix;
         };
       };
     in
     {
       packages = {
-        default = fast-sync;
-        inherit fast-sync;
+        default = phonecp;
+        inherit phonecp;
       };
     };
 }

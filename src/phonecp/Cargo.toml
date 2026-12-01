@@ -1,0 +1,35 @@
+[package]
+name = "phonecp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Resumable copying of files and folders between Android phones running WiFi File Transfer and computers"
+homepage = "https://github.com/Gordon01/filanori"
+repository = "https://github.com/Gordon01/filanori"
+keywords = ["android", "file-transfer", "wifi"]
+categories = ["command-line-utilities", "network-programming"]
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+dialoguer = { version = "0.12", default-features = false }
+fs4 = { version = "1.1.0", features = ["sync"] }
+indicatif.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+tempfile = "3"
+tokio = { workspace = true, features = [
+  "fs",
+  "io-util",
+  "macros",
+  "rt-multi-thread",
+  "signal",
+] }
+tracing.workspace = true
+tracing-subscriber = { workspace = true, features = ["env-filter"] }
+wft.workspace = true
+
+[dev-dependencies]
+wft-mock.workspace = true

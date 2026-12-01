@@ -24,7 +24,7 @@ nix run .#wfx-host -- --help
 
 ## Other crates
 
-- [`fast-sync`](src/fast-sync/README.md): CLI for downloading files from a device.
+- [`phonecp`](src/phonecp/README.md): Resumable CLI for copying files between phones and computers.
 - [`wft`](src/wft/README.md): WiFi File Transfer protocol client.
 - [`wft-mock`](src/wft-mock/README.md): WiFi File Transfer server simulator, checked against a recorded phone.
 - [`wfx`](src/wfx/README.md): WFX ABI adapters with a safe filesystem trait.

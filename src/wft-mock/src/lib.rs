@@ -44,6 +44,7 @@ struct State {
     requests: Vec<String>,
     ignore_range: bool,
     ignore_copy_move: bool,
+    available_bytes: u64,
 }
 
 struct Shared {
@@ -72,6 +73,7 @@ impl Server {
                 requests: Vec::new(),
                 ignore_range: false,
                 ignore_copy_move: false,
+                available_bytes: 32 << 30,
             }),
             stopped: AtomicBool::new(false),
         });
@@ -103,6 +105,16 @@ impl Server {
         self.state()
             .tree
             .add_file(&absolute(path), content.to_vec());
+    }
+
+    /// Removes a file and returns whether it existed.
+    pub fn remove_file(&self, path: &str) -> bool {
+        self.state().tree.files.remove(&absolute(path)).is_some()
+    }
+
+    /// Sets free space reported by storage details.
+    pub fn set_available_bytes(&self, bytes: u64) {
+        self.state().available_bytes = bytes;
     }
 
     /// Returns the content of a file.

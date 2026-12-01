@@ -9,7 +9,7 @@
           rustfmt
         ];
 
-        inputsFrom = [ config.packages.fast-sync ];
+        inputsFrom = [ config.packages.phonecp ];
 
         RUST_SRC_PATH = "${pkgs.rust.packages.stable.rustPlatform.rustLibSrc}";
       };

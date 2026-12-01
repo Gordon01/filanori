@@ -50,6 +50,7 @@ fn api(method: &str, parts: &[String], request: &Request, state: &mut State) -> 
             Response::with_body(200, "application/octet-stream", vec![0; 5 << 20])
         }
         ("GET", "directory") => directory(&parts[1..], &state.tree),
+        ("GET", "get-storage-details") => Response::json(&storage_details(state.available_bytes)),
         ("GET", _) => {
             info(endpoint).map_or_else(|| Response::empty(404), |body| Response::json(&body))
         }
@@ -93,12 +94,11 @@ fn info(endpoint: &str) -> Option<Value> {
         "get-platform-info" => json!({"platform": "android"}),
         "check-manage-storage-permission" => json!({"isExternalStorageManager": true}),
         "get-android-version" => json!({"SDK_INT": 33, "RELEASE": "13"}),
-        "get-storage-details" => storage_details(),
         _ => return None,
     })
 }
 
-fn storage_details() -> Value {
+fn storage_details(available_bytes: u64) -> Value {
     let groups = [
         "DCIM",
         "Pictures",
@@ -117,7 +117,7 @@ fn storage_details() -> Value {
                 "name": name,
                 "totalBytes": 128u64 << 30,
                 "rootPath": crate::ROOT,
-                "availableBytes": 32u64 << 30,
+                "availableBytes": available_bytes,
             })
         })
         .collect()
