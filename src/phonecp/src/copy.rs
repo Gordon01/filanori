@@ -25,7 +25,7 @@ use wft::{Overwrite, Stat};
 
 use crate::{
     endpoint::{Connection, Endpoint, join, resolve_local, validate_name},
-    picker::{Discovery, Role, pick_endpoint},
+    picker::{Picker, Role},
     session::{DirectoryEntry, FileEntry, FileState, Session},
 };
 
@@ -69,13 +69,13 @@ impl CopyArgs {
         let interactive = !self.non_interactive
             && std::io::stdin().is_terminal()
             && std::io::stderr().is_terminal();
-        let discovery = (interactive && (self.source.is_none() || self.destination.is_none()))
-            .then(Discovery::start);
+        let picker = (interactive && (self.source.is_none() || self.destination.is_none()))
+            .then(Picker::start);
         let source = endpoint(
             self.source,
             self.source_storage,
             Role::Source,
-            discovery.as_ref(),
+            picker.as_ref(),
             None,
         )
         .await?;
@@ -83,7 +83,7 @@ impl CopyArgs {
             self.destination,
             self.destination_storage,
             Role::Destination,
-            discovery.as_ref(),
+            picker.as_ref(),
             Some(&source),
         )
         .await?;
@@ -151,12 +151,12 @@ async fn endpoint(
     value: Option<String>,
     storage: Option<String>,
     role: Role,
-    discovery: Option<&Discovery>,
+    picker: Option<&Picker>,
     source: Option<&Endpoint>,
 ) -> anyhow::Result<Endpoint> {
-    match (value, discovery) {
+    match (value, picker) {
         (Some(value), _) => Endpoint::parse(&value, storage),
-        (None, Some(discovery)) => pick_endpoint(discovery, role, storage, source).await,
+        (None, Some(picker)) => picker.pick_endpoint(role, storage, source).await,
         (None, None) => match role {
             Role::Source => bail!("A source is required in non-interactive mode"),
             Role::Destination => bail!("A destination is required in non-interactive mode"),

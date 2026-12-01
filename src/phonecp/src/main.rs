@@ -54,7 +54,7 @@ async fn main() -> anyhow::Result<()> {
                 Some(device) => wft::device_address(device.trim_matches('/'))
                     .with_context(|| format!("Not a phone address: {device}"))?,
                 None if std::io::stdin().is_terminal() && std::io::stderr().is_terminal() => {
-                    picker::pick_phone(&picker::Discovery::start()).await?
+                    picker::Picker::start().pick_phone().await?
                 }
                 None => anyhow::bail!("A phone address is required in non-interactive mode"),
             };
