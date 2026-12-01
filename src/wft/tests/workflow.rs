@@ -5,8 +5,16 @@
 //! On a phone the workflow only touches [`SCRATCH`] and trash items named with [`PREFIX`],
 //! refuses to start when either exists, and permanently deletes them afterwards.
 
-use std::{io::Cursor, net::SocketAddr, ops::ControlFlow};
+use std::{
+    io::{self, Cursor},
+    net::SocketAddr,
+    ops::ControlFlow,
+    sync::{Arc, Mutex},
+};
 
+use bytes::Bytes;
+use futures_util::stream;
+use tokio_util::io::StreamReader;
 use wft::{Error, Overwrite, Stat, Wft};
 use wft_mock::Server;
 
@@ -349,6 +357,71 @@ async fn a_copy_or_move_the_server_ignored_is_not_applied() {
 }
 
 #[tokio::test]
+async fn directory_transfers_check_conflicts_and_ignored_batches() {
+    let server = Server::start();
+    let wft = connect(&server).await;
+    server.add_file("source/a", b"a");
+    server.add_file("source/b", b"b");
+    server.add_file("destination/b", b"old");
+    server.take_requests();
+
+    assert!(matches!(
+        wft.copy_dir("source", "destination", Overwrite::Fail).await,
+        Err(Error::AlreadyExists(path)) if path == "destination/b"
+    ));
+    assert_eq!(server.file("destination/b").as_deref(), Some(&b"old"[..]));
+    assert!(
+        server
+            .take_requests()
+            .iter()
+            .all(|request| !request.starts_with("POST /api/copy-files"))
+    );
+
+    server.ignore_copy_move(true);
+    assert!(matches!(
+        wft.move_dir("source", "other", Overwrite::Fail).await,
+        Err(Error::NotApplied(path)) if path.starts_with("other/")
+    ));
+    assert_eq!(
+        server.file_names(),
+        ["destination/b", "source/a", "source/b"]
+    );
+}
+
+#[tokio::test]
+async fn directory_copy_batches_files_per_folder() {
+    let server = Server::start();
+    let wft = connect(&server).await;
+    server.add_file("source/a", b"a");
+    server.add_file("source/b", b"b");
+    server.add_file("source/sub/c", b"c");
+    server.take_requests();
+
+    wft.copy_dir("source", "destination", Overwrite::Fail)
+        .await
+        .unwrap();
+    assert_eq!(
+        server.file_names(),
+        [
+            "destination/a",
+            "destination/b",
+            "destination/sub/c",
+            "source/a",
+            "source/b",
+            "source/sub/c",
+        ]
+    );
+    assert_eq!(
+        server
+            .take_requests()
+            .iter()
+            .filter(|request| request.starts_with("POST /api/copy-files"))
+            .count(),
+        2
+    );
+}
+
+#[tokio::test]
 async fn uploads_check_the_target_without_listing_its_folder() {
     let server = Server::start();
     let wft = connect(&server).await;
@@ -416,6 +489,53 @@ async fn a_short_upload_reader_stores_nothing() {
         .await;
     assert!(result.is_err());
     assert!(server.file_names().is_empty());
+}
+
+#[tokio::test]
+async fn upload_progress_reports_cumulative_bytes() {
+    let server = Server::start();
+    let wft = connect(&server).await;
+    let content = vec![1; 32 * 1024];
+    let updates = Arc::new(Mutex::new(Vec::new()));
+    let observed = Arc::clone(&updates);
+    wft.upload(
+        "Download/progress",
+        Cursor::new(content.clone()),
+        content.len() as u64,
+        Overwrite::Fail,
+        move |sent| {
+            observed.lock().unwrap().push(sent);
+            ControlFlow::Continue(())
+        },
+    )
+    .await
+    .unwrap();
+
+    let updates = updates.lock().unwrap();
+    assert!(updates.iter().all(|&sent| sent > 0));
+    assert!(updates.windows(2).all(|pair| pair[0] < pair[1]));
+    assert_eq!(updates.last(), Some(&(content.len() as u64)));
+    assert_eq!(server.file("Download/progress"), Some(content));
+}
+
+#[tokio::test]
+async fn an_upload_reader_error_is_not_cancellation() {
+    let server = Server::start();
+    let wft = connect(&server).await;
+    let reader = StreamReader::new(stream::iter([Err::<Bytes, _>(io::Error::other(
+        "source failed",
+    ))]));
+    let result = wft
+        .upload("Download/error", reader, 1, Overwrite::Fail, |_| {
+            ControlFlow::Continue(())
+        })
+        .await;
+
+    assert!(
+        matches!(result, Err(Error::NetworkFailure(_))),
+        "{result:?}"
+    );
+    assert!(server.file("Download/error").is_none());
 }
 
 #[tokio::test]

@@ -67,10 +67,10 @@ entry in the parent listing has the extension `Дом`. **FR-006, FR-014**
 
 ### S4. Download a file
 
-Given a file entry from a listing, when the client downloads its `path`, then
+Given a file entry from a listing, when its server `path` is requested, then
 `GET {path}` returns `Content-Length` equal to the entry's `size` and
 `Last-Modified` equal to its `modified` time truncated to whole seconds.
-**FR-014, FR-016, FR-017**
+**FR-014, FR-016**
 
 Given a non-empty file and the header `Range: bytes=0-3`, when it is requested,
 then the server answers `206 Partial Content` with `Content-Range`. A missing
@@ -308,13 +308,6 @@ range returns `206 Partial Content` with `Content-Range`, such as
 `bytes 0-3/2088`; an unsatisfiable one returns `416` with
 `Content-Range: bytes */{size}`. A missing file or a directory returns `404`
 with an empty body. ([observation], [range requests][rfc9110-range])
-
-**FR-017 - Download handling (client).** `download_file(path)` strips one
-leading slash, requests the remaining segments, and reads the whole body into
-memory without range requests. It returns the bytes and the elapsed request
-time. Error handling follows FR-019, except that a JSON error body is
-recognized only when `Content-Type` starts with `application/json`. Large files
-use the streaming `download` of FR-046. ([client])
 
 ### Errors
 
@@ -588,7 +581,7 @@ folder. A client has to list the affected folders to learn the outcome.
 ### Client operations
 
 **FR-044 - Paths (client).** Write operations and `download` take paths relative
-to the selected storage root; `download_file` takes the absolute `path` of a listed entry.
+to the selected storage root; a listed entry's `path` is an absolute server path.
 Empty and `.` segments are dropped. A `..` segment or a control character
 makes the call fail with `InvalidPath` before any request, because the server
 does not normalize them (FR-034). A file name must also be nonempty and free of

@@ -197,17 +197,11 @@ impl Wft {
                 Some(_) => return Err(Error::AlreadyExists(destination_path)),
             }
 
-            let files: Vec<&str> = listing
-                .files
-                .iter()
-                .map(|file| file.name.as_str())
-                .collect();
-            if !files.is_empty() {
+            if !listing.files.is_empty() {
                 self.transfer_batch(
                     operation,
                     &source_dir,
                     &listing,
-                    &files,
                     &destination_dir,
                     overwrite,
                 )
@@ -228,21 +222,21 @@ impl Wft {
         Ok(())
     }
 
-    /// Copies or moves `names` from `source_dir` to `destination_dir` with one request.
+    /// Copies or moves the listed files to `destination_dir` with one request.
     async fn transfer_batch(
         &self,
         operation: Operation,
         source_dir: &[&str],
         listing: &Directory,
-        names: &[&str],
         destination_dir: &[&str],
         overwrite: Overwrite,
     ) -> Result<()> {
         let destination = self.list(destination_dir).await?;
 
-        let mut sizes = Vec::with_capacity(names.len());
+        let mut sizes = Vec::with_capacity(listing.files.len());
         let mut replaced = Vec::new();
-        for name in names {
+        for file in &listing.files {
+            let name = file.name.as_str();
             match listing.find(name) {
                 Some(Stat::File { size }) => sizes.push(size),
                 Some(_) => return Err(Error::IsDirectory(join(source_dir, name))),
@@ -263,14 +257,15 @@ impl Wft {
             self.trash(&replaced).await?;
         }
 
-        let sources: Vec<String> = names
+        let sources: Vec<String> = listing
+            .files
             .iter()
-            .map(|name| {
+            .map(|file| {
                 self.absolute(
                     &source_dir
                         .iter()
                         .copied()
-                        .chain([*name])
+                        .chain([file.name.as_str()])
                         .collect::<Vec<_>>(),
                 )
             })
@@ -284,7 +279,8 @@ impl Wft {
 
         // The server answers 200 whatever happened, so check the listings.
         let copied = self.list(destination_dir).await?;
-        for (name, size) in names.iter().zip(sizes) {
+        for (file, size) in listing.files.iter().zip(sizes) {
+            let name = file.name.as_str();
             match copied.find(name) {
                 Some(Stat::File { size: copied }) if copied == size => {}
                 _ => return Err(Error::NotApplied(join(destination_dir, name))),
@@ -292,8 +288,12 @@ impl Wft {
         }
         if operation == Operation::Move {
             let remaining = self.list(source_dir).await?;
-            if let Some(name) = names.iter().find(|name| remaining.find(name).is_some()) {
-                return Err(Error::NotApplied(join(source_dir, name)));
+            if let Some(file) = listing
+                .files
+                .iter()
+                .find(|file| remaining.find(&file.name).is_some())
+            {
+                return Err(Error::NotApplied(join(source_dir, &file.name)));
             }
         }
         Ok(())

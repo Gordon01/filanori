@@ -3,20 +3,19 @@
 use std::{
     io,
     ops::ControlFlow,
-    pin::Pin,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    task::{Context, Poll},
     time::Duration,
 };
 
+use futures_util::StreamExt;
 use reqwest::{
     Body, StatusCode,
     multipart::{Form, Part},
 };
-use tokio::io::{AsyncRead, ReadBuf};
+use tokio::io::AsyncRead;
 use tokio_util::io::ReaderStream;
 use tracing::debug;
 
@@ -26,41 +25,6 @@ use crate::{Error, Overwrite, Result, Stat, Wft, path};
 /// How often and how long [`Wft::upload`] looks for the partial file of a failed upload.
 const PARTIAL_POLLS: u32 = 8;
 const PARTIAL_POLL_INTERVAL: Duration = Duration::from_millis(250);
-type Progress = Box<dyn FnMut(u64) -> ControlFlow<()> + Send>;
-
-/// Reports the bytes read to a callback and fails the read when it breaks.
-struct ProgressReader<R> {
-    inner: R,
-    sent: u64,
-    progress: Progress,
-    cancelled: Arc<AtomicBool>,
-}
-
-impl<R: AsyncRead + Unpin> AsyncRead for ProgressReader<R> {
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut ReadBuf<'_>,
-    ) -> Poll<io::Result<()>> {
-        let before = buf.filled().len();
-        let poll = Pin::new(&mut self.inner).poll_read(cx, buf);
-        if let Poll::Ready(Ok(())) = poll {
-            let read = (buf.filled().len() - before) as u64;
-            if read > 0 {
-                self.sent += read;
-                let sent = self.sent;
-                if (self.progress)(sent).is_break() {
-                    self.cancelled.store(true, Ordering::Relaxed);
-                    return Poll::Ready(Err(io::Error::new(
-                        io::ErrorKind::Interrupted,
-                        "upload cancelled",
-                    )));
-                }
-            }
-        }
-        poll
-    }
-}
 
 impl Wft {
     /// Uploads `length` bytes from `reader` as the file at `target`.
@@ -89,7 +53,7 @@ impl Wft {
         reader: R,
         length: u64,
         overwrite: Overwrite,
-        progress: impl FnMut(u64) -> ControlFlow<()> + Send + 'static,
+        mut progress: impl FnMut(u64) -> ControlFlow<()> + Send + 'static,
     ) -> Result<()>
     where
         R: AsyncRead + Send + Unpin + 'static,
@@ -111,13 +75,21 @@ impl Wft {
         }
 
         let cancelled = Arc::new(AtomicBool::new(false));
-        let reader = ProgressReader {
-            inner: reader,
-            sent: 0,
-            progress: Box::new(progress),
-            cancelled: Arc::clone(&cancelled),
-        };
-        let part = Part::stream_with_length(Body::wrap_stream(ReaderStream::new(reader)), length)
+        let observed_cancelled = Arc::clone(&cancelled);
+        let mut sent = 0;
+        let stream = ReaderStream::new(reader).map(move |chunk| {
+            let chunk = chunk?;
+            sent += chunk.len() as u64;
+            if progress(sent).is_break() {
+                observed_cancelled.store(true, Ordering::Relaxed);
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "upload cancelled",
+                ));
+            }
+            Ok(chunk)
+        });
+        let part = Part::stream_with_length(Body::wrap_stream(stream), length)
             .file_name(name.to_owned())
             .mime_str("application/octet-stream")?;
         // The server stores the part's file name as sent, so it must stay raw UTF-8.

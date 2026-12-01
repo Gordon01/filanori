@@ -30,7 +30,7 @@ pub struct Entry {
     pub name: String,
     /// Entry size in bytes.
     pub size: u64,
-    /// Absolute server path, usable with [`Wft::download_file`](crate::Wft::download_file).
+    /// Absolute server path; to download, join the listing's relative path and [`Self::name`].
     pub path: String,
     /// Modification time in milliseconds since the Unix epoch.
     pub modified: u64,

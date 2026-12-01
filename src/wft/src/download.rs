@@ -47,6 +47,8 @@ impl Wft {
     ///
     /// A non-zero `offset` sends a `Range` request; check [`Download::offset`]
     /// to see whether the server honored it.
+    /// To download a listed entry, join the directory's relative path and the
+    /// entry's name; [`crate::Entry::path`] is an absolute server path.
     ///
     /// # Errors
     ///

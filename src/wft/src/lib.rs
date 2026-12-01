@@ -1,10 +1,7 @@
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 
-use std::{
-    net::SocketAddr,
-    time::{Duration, Instant},
-};
+use std::{net::SocketAddr, time::Duration};
 
 mod copy;
 mod directory;
@@ -20,10 +17,9 @@ pub use info::{AppInfo, SpeedTest, StorageFlags, TrashPaths, WifiStatus};
 pub use ops::Overwrite;
 pub use storage::{ContentGroup, StorageRoot, Storages};
 
-use readable::byte::Byte;
 use reqwest::{StatusCode, Url};
 use serde::{Deserialize, de::DeserializeOwned};
-use tracing::{debug, info, trace};
+use tracing::{debug, info};
 
 mod device;
 mod discovery;
@@ -155,41 +151,6 @@ impl Wft {
         Ok(directory)
     }
 
-    /// Downloads a file using its server path, such as [`Entry::path`].
-    ///
-    /// Returns the file bytes and elapsed request time in a [`DownloadedFile`].
-    pub async fn download_file(&self, path: impl AsRef<str>) -> Result<DownloadedFile> {
-        let start = Instant::now();
-        let path = path.as_ref();
-        let path = path.strip_prefix('/').unwrap_or(path);
-        let url = self.url(&path.split('/').collect::<Vec<_>>())?;
-        let response = self.client.get(url.clone()).send().await?;
-        let status = response.status();
-        let json_response = response
-            .headers()
-            .get(reqwest::header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .is_some_and(|value| value.starts_with("application/json"));
-        let bytes = response.bytes().await?;
-        if json_response && let Ok(error) = serde_json::from_slice::<ApiErrorResponse>(&bytes) {
-            return Err(Error::Api(error.error));
-        }
-        if !status.is_success() {
-            return Err(http_status_error(&url, status, &bytes));
-        }
-
-        trace!(
-            url = %url,
-            path,
-            "downloaded file: status = {status}, size = {}",
-            Byte::from(bytes.len()),
-        );
-        Ok(DownloadedFile {
-            bytes: bytes.to_vec(),
-            elapsed: start.elapsed(),
-        })
-    }
-
     async fn get_json<T: DeserializeOwned>(client: &reqwest::Client, url: Url) -> Result<T> {
         let response = client.get(url.clone()).send().await?;
         let status = response.status();
@@ -278,15 +239,6 @@ pub struct AndroidVersion {
     /// Android release identifier.
     #[serde(rename = "RELEASE")]
     pub release: String,
-}
-
-/// Bytes downloaded from WFT and the elapsed request time.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct DownloadedFile {
-    /// Downloaded file contents.
-    pub bytes: Vec<u8>,
-    /// Time spent performing the download request.
-    pub elapsed: Duration,
 }
 
 #[derive(Debug, Deserialize)]
