@@ -1,7 +1,7 @@
 use crate::Error;
 use mdns_sd::{DaemonStatus, ScopedIp, ServiceDaemon, ServiceEvent};
 use std::{
-    collections::BTreeMap,
+    collections::BTreeSet,
     fmt::Display,
     net::{IpAddr, SocketAddr},
     time::Duration,
@@ -10,7 +10,7 @@ use tokio::{
     task::JoinSet,
     time::{Instant, timeout_at},
 };
-use tracing::{debug, info, warn};
+use tracing::{debug, error, info, warn};
 
 const SERVICE_TYPE: &str = "_http._tcp.local.";
 const MAX_CANDIDATES: usize = 8;
@@ -33,61 +33,113 @@ pub struct DiscoveredServer {
 /// that budget are skipped. Each advertised name yields one server, preferring
 /// an IPv4 address, and results are sorted by name.
 pub async fn discover(timeout: Duration) -> Result<Vec<DiscoveredServer>, Error> {
-    let verification_timeout = MAX_VERIFICATION_TIME.min(timeout / 2);
-    let candidates = browse(Instant::now() + (timeout - verification_timeout)).await?;
-    verify(candidates, verification_timeout).await
-}
-
-/// Pings candidates concurrently and keeps one responsive address per name.
-async fn verify(
-    candidates: Vec<DiscoveredServer>,
-    timeout: Duration,
-) -> Result<Vec<DiscoveredServer>, Error> {
-    let client = reqwest::Client::builder().timeout(timeout).build()?;
-    let verifications: JoinSet<_> = candidates
-        .into_iter()
-        .map(|candidate| {
-            let client = client.clone();
-            async move {
-                crate::ping(&client, candidate.address)
-                    .await
-                    .inspect_err(|error| {
-                        info!(address = %candidate.address, %error, "discarding mDNS candidate");
-                    })
-                    .is_ok()
-                    .then_some(candidate)
-            }
-        })
-        .collect();
-    let mut servers: Vec<_> = verifications
-        .join_all()
-        .await
-        .into_iter()
-        .flatten()
-        .collect();
-    // IPv4 addresses sort first, so deduplication keeps one when available.
-    servers.sort();
-    servers.dedup_by(|server, kept| server.name == kept.name);
+    let mut servers = Vec::new();
+    discover_each(timeout, |server| {
+        merge_discovered(&mut servers, server);
+    })
+    .await?;
     Ok(servers)
 }
 
-/// Collects WFT candidates until `deadline`, then stops the mDNS daemon.
-async fn browse(deadline: Instant) -> Result<Vec<DiscoveredServer>, Error> {
+/// Like [`discover`], but calls `on_found` with each server as soon as it answers.
+///
+/// Candidates are verified while browsing continues. A name advertised on several
+/// addresses may be reported more than once; [`merge_discovered`] keeps one of them.
+pub async fn discover_each(
+    timeout: Duration,
+    mut on_found: impl FnMut(DiscoveredServer),
+) -> Result<(), Error> {
+    let verification_timeout = MAX_VERIFICATION_TIME.min(timeout / 2);
+    let deadline = Instant::now() + (timeout - verification_timeout);
+    let mut verifications = Verifications::new(verification_timeout)?;
     let daemon = ServiceDaemon::new().map_err(discovery_error)?;
-    let candidates = collect_candidates(&daemon, deadline).await;
-    shutdown(&daemon).await;
-    candidates
+    let browsed = browse(&daemon, deadline, &mut verifications, &mut on_found).await;
+    if browsed.is_err() {
+        verifications.tasks.abort_all();
+    }
+    let drain = async {
+        while let Some(server) = verifications.next().await {
+            server.map(&mut on_found);
+        }
+    };
+    tokio::join!(shutdown(&daemon), drain);
+    browsed
 }
 
-async fn collect_candidates(
+/// Adds `server` to a list sorted by name, keeping one address per name and preferring IPv4.
+///
+/// Returns whether the list changed.
+pub fn merge_discovered(servers: &mut Vec<DiscoveredServer>, server: DiscoveredServer) -> bool {
+    match servers.binary_search_by(|kept| kept.name.cmp(&server.name)) {
+        // IPv4 addresses sort first.
+        Ok(index) if server < servers[index] => servers[index] = server,
+        Ok(_) => return false,
+        Err(index) => servers.insert(index, server),
+    }
+    true
+}
+
+/// Concurrent `/api/ping` checks of discovered candidates.
+struct Verifications {
+    client: reqwest::Client,
+    tasks: JoinSet<Option<DiscoveredServer>>,
+}
+
+impl Verifications {
+    fn new(timeout: Duration) -> Result<Self, Error> {
+        Ok(Self {
+            client: reqwest::Client::builder().timeout(timeout).build()?,
+            tasks: JoinSet::new(),
+        })
+    }
+
+    fn start(&mut self, candidate: DiscoveredServer) {
+        let client = self.client.clone();
+        self.tasks.spawn(async move {
+            crate::ping(&client, candidate.address)
+                .await
+                .inspect_err(|error| {
+                    info!(address = %candidate.address, %error, "discarding mDNS candidate");
+                })
+                .is_ok()
+                .then_some(candidate)
+        });
+    }
+
+    /// Waits for the next finished check: `None` once all are done, `Some(None)` on failure.
+    async fn next(&mut self) -> Option<Option<DiscoveredServer>> {
+        let result = self.tasks.join_next().await?;
+        Some(
+            result
+                .inspect_err(|error| error!(%error, "discovery verification task failed"))
+                .ok()
+                .flatten(),
+        )
+    }
+}
+
+/// Browses until `deadline`, starting a check for each new candidate and reporting verified ones.
+async fn browse(
     daemon: &ServiceDaemon,
     deadline: Instant,
-) -> Result<Vec<DiscoveredServer>, Error> {
+    verifications: &mut Verifications,
+    on_found: &mut impl FnMut(DiscoveredServer),
+) -> Result<(), Error> {
     let receiver = daemon.browse(SERVICE_TYPE).map_err(discovery_error)?;
-    let mut candidates = BTreeMap::new();
+    let mut candidates = BTreeSet::new();
     let (mut found, mut resolved) = (0_usize, 0_usize);
-    while let Ok(event) = timeout_at(deadline, receiver.recv_async()).await {
-        let service = match event.map_err(discovery_error)? {
+    loop {
+        let event = tokio::select! {
+            event = timeout_at(deadline, receiver.recv_async()) => match event {
+                Ok(event) => event.map_err(discovery_error)?,
+                Err(_) => break,
+            },
+            Some(server) = verifications.next() => {
+                server.map(&mut *on_found);
+                continue;
+            }
+        };
+        let service = match event {
             ServiceEvent::ServiceFound(_, fullname) => {
                 found += 1;
                 debug!(%fullname, "mDNS service found");
@@ -104,17 +156,25 @@ async fn collect_candidates(
             );
             continue;
         };
-        for ip in service
+        let mut addresses: Vec<_> = service
             .get_addresses()
             .iter()
             .map(ScopedIp::to_ip_addr)
             .filter(usable_address)
-        {
+            .collect();
+        // Check IPv4 addresses first, so they are usually reported first.
+        addresses.sort();
+        for ip in addresses {
             if candidates.len() == MAX_CANDIDATES {
                 break;
             }
             let address = SocketAddr::new(ip, service.get_port());
-            candidates.entry(address).or_insert_with(|| name.clone());
+            if candidates.insert(address) {
+                verifications.start(DiscoveredServer {
+                    name: name.clone(),
+                    address,
+                });
+            }
         }
     }
     info!(
@@ -123,10 +183,7 @@ async fn collect_candidates(
         candidates = candidates.len(),
         "mDNS browse finished"
     );
-    Ok(candidates
-        .into_iter()
-        .map(|(address, name)| DiscoveredServer { name, address })
-        .collect())
+    Ok(())
 }
 
 /// Stops the daemon; failures are logged because candidates are already collected.
@@ -200,16 +257,20 @@ mod tests {
         };
         let started = Instant::now();
 
-        let servers = verify(
-            vec![
-                candidate("phone", ipv6),
-                candidate("stale", unresponsive.local_addr().unwrap()),
-                candidate("phone", ipv4),
-            ],
-            Duration::from_millis(300),
-        )
-        .await
-        .unwrap();
+        let mut verifications = Verifications::new(Duration::from_millis(300)).unwrap();
+        for server in [
+            candidate("phone", ipv6),
+            candidate("stale", unresponsive.local_addr().unwrap()),
+            candidate("phone", ipv4),
+        ] {
+            verifications.start(server);
+        }
+        let mut servers = Vec::new();
+        while let Some(server) = verifications.next().await {
+            if let Some(server) = server {
+                merge_discovered(&mut servers, server);
+            }
+        }
 
         assert_eq!(servers, [candidate("phone", ipv4)]);
         assert!(started.elapsed() < Duration::from_secs(2));

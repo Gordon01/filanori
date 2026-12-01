@@ -25,8 +25,10 @@ use reqwest::{StatusCode, Url};
 use serde::{Deserialize, de::DeserializeOwned};
 use tracing::{debug, info, trace};
 
+mod device;
 mod discovery;
-pub use discovery::{DiscoveredServer, discover};
+pub use device::{device_address, device_name};
+pub use discovery::{DiscoveredServer, discover, discover_each, merge_discovered};
 
 /// Port the WFT app listens on unless configured otherwise.
 pub const DEFAULT_PORT: u16 = 1234;

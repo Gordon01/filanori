@@ -10,7 +10,7 @@ use std::{
     fmt,
     fs::{self, OpenOptions},
     io, mem,
-    net::{IpAddr, SocketAddr},
+    net::SocketAddr,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard,
@@ -20,7 +20,7 @@ use std::{
 };
 use tokio::runtime::Runtime;
 use tracing::{error, info};
-use wft::{DEFAULT_PORT, DiscoveredServer, Error as WftError, Overwrite, Stat, Wft};
+use wft::{DiscoveredServer, Error as WftError, Overwrite, Stat, Wft, device_address, device_name};
 use wfx::{
     Entry, FileError, FileSystem, HostCallbacks, Metadata, TransferOptions,
     abi::{FileTime, RemoteInfo},
@@ -227,31 +227,6 @@ fn invalid_path(name: &str) -> Error {
     Error::NotFound
 }
 
-/// Parses a numeric device name or the address in a `name (address)` entry.
-fn device_address(device: &str) -> Option<SocketAddr> {
-    let address = match device.rsplit_once(" (") {
-        Some((_, address)) => address.strip_suffix(')')?,
-        None => device,
-    };
-    address
-        .parse::<SocketAddr>()
-        .or_else(|_| {
-            address
-                .parse::<IpAddr>()
-                .map(|ip| SocketAddr::new(ip, DEFAULT_PORT))
-        })
-        .ok()
-}
-
-/// Formats a device entry name, omitting the default WFT port.
-fn device_name(address: &SocketAddr) -> String {
-    if address.port() == DEFAULT_PORT {
-        address.ip().to_string()
-    } else {
-        address.to_string()
-    }
-}
-
 /// Acquires the shared plugin, runs a typed operation, and logs failures.
 ///
 /// The operation holds a read lock, so [`finalize`] waits for it to return.
@@ -345,6 +320,8 @@ struct DiscoveryState {
     root_listing_depth: usize,
     /// Servers from the last successful discovery.
     snapshot: Vec<DiscoveredServer>,
+    /// Servers verified so far by the running discovery.
+    found: Vec<DiscoveredServer>,
     /// The latest discovery worker, which may have finished.
     worker: Option<JoinHandle<()>>,
 }
@@ -511,7 +488,7 @@ impl Plugin {
             if state.root_listing_depth > 0 && !state.is_running() {
                 self.start_discovery(&mut state);
             }
-            if state.snapshot.is_empty() && state.is_running() {
+            if state.snapshot.is_empty() && state.found.is_empty() && state.is_running() {
                 drop(state);
                 self.wait_for_discovery();
                 state = lock(&self.discovery);
@@ -519,6 +496,7 @@ impl Plugin {
             state
                 .snapshot
                 .iter()
+                .chain(&state.found)
                 .map(|server| (server.address, Some(server.name.clone())))
                 .collect()
         };
@@ -537,10 +515,15 @@ impl Plugin {
             .collect()
     }
 
-    /// Polls the discovery worker until it finishes or its time budget, with shutdown slack, ends.
+    /// Polls the discovery worker until it finds a device, finishes, or its time budget, with
+    /// shutdown slack, ends.
     fn wait_for_discovery(&self) {
         let deadline = Instant::now() + DISCOVERY_TIMEOUT + DISCOVERY_WAIT_SLACK;
-        while lock(&self.discovery).is_running() && Instant::now() < deadline {
+        let waiting = || {
+            let state = lock(&self.discovery);
+            state.found.is_empty() && state.is_running()
+        };
+        while waiting() && Instant::now() < deadline {
             thread::sleep(DISCOVERY_POLL_INTERVAL);
         }
     }
@@ -552,22 +535,27 @@ impl Plugin {
         {
             error!("previous discovery worker panicked");
         }
+        state.found.clear();
         let discovery = Arc::clone(&self.discovery);
         let runtime = self.runtime.handle().clone();
-        let worker =
-            thread::Builder::new()
-                .name("wft-discovery".into())
-                .spawn(
-                    move || match runtime.block_on(wft::discover(DISCOVERY_TIMEOUT)) {
-                        Ok(servers) => {
-                            info!(count = servers.len(), "WFT discovery completed");
-                            lock(&discovery).snapshot = servers;
-                        }
-                        Err(error) => {
-                            error!(%error, "WFT discovery failed; preserving previous results")
-                        }
-                    },
-                );
+        let worker = thread::Builder::new()
+            .name("wft-discovery".into())
+            .spawn(move || {
+                let result = runtime.block_on(wft::discover_each(DISCOVERY_TIMEOUT, |server| {
+                    wft::merge_discovered(&mut lock(&discovery).found, server);
+                }));
+                let mut state = lock(&discovery);
+                let found = mem::take(&mut state.found);
+                match result {
+                    Ok(()) => {
+                        info!(count = found.len(), "WFT discovery completed");
+                        state.snapshot = found;
+                    }
+                    Err(error) => {
+                        error!(%error, "WFT discovery failed; preserving previous results")
+                    }
+                }
+            });
         match worker {
             Ok(worker) => state.worker = Some(worker),
             Err(error) => error!(%error, "failed to start WFT discovery worker"),
@@ -679,19 +667,6 @@ impl Drop for Plugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn device_names_parse_to_their_addresses() {
-        let address = device_address("filetransfer56 (192.168.1.2)").unwrap();
-        assert_eq!(address, "192.168.1.2:1234".parse().unwrap());
-        assert_eq!(device_name(&address), "192.168.1.2");
-        assert_eq!(device_address("192.168.1.2"), Some(address));
-
-        let custom_port = device_address("phone (192.168.1.2:8080)").unwrap();
-        assert_eq!(custom_port, "192.168.1.2:8080".parse().unwrap());
-        assert_eq!(device_name(&custom_port), "192.168.1.2:8080");
-        assert_eq!(device_address("phone"), None);
-    }
 
     #[test]
     fn entries_ignore_trailing_slashes_but_files_and_device_roots_do_not() {
