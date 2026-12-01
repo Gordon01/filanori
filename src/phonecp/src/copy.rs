@@ -13,9 +13,7 @@ use std::{
 use anyhow::{Context, bail, ensure};
 use clap::{Args, ValueEnum};
 use dialoguer::Select;
-use indicatif::{
-    HumanBytes, HumanDuration, MultiProgress, ProgressBar, ProgressState, ProgressStyle,
-};
+use indicatif::{HumanBytes, MultiProgress, ProgressBar, ProgressState, ProgressStyle};
 use serde::{Deserialize, Serialize};
 use tokio::{
     fs::FileTimes,
@@ -262,8 +260,7 @@ impl Throughput {
                     match eta.rate().filter(|rate| *rate > 0.0) {
                         Some(rate) => {
                             let seconds = remaining as f64 / rate;
-                            let _ =
-                                write!(w, "{}", HumanDuration(Duration::from_secs_f64(seconds)));
+                            let _ = w.write_str(&format_eta(Duration::from_secs_f64(seconds)));
                         }
                         None => {
                             let _ = w.write_str("--");
@@ -271,6 +268,20 @@ impl Throughput {
                     }
                 },
             ))
+    }
+}
+
+/// Formats whole seconds, omitting zero hours and minutes.
+fn format_eta(duration: Duration) -> String {
+    let seconds = duration.as_secs();
+    let hours = seconds / 3600;
+    let minutes = seconds / 60 % 60;
+    let seconds = seconds % 60;
+    match (hours, minutes) {
+        (0, 0) => format!("{seconds}s"),
+        (0, _) => format!("{minutes}m {seconds}s"),
+        (_, 0) => format!("{hours}h {seconds}s"),
+        _ => format!("{hours}h {minutes}m {seconds}s"),
     }
 }
 
@@ -860,6 +871,23 @@ async fn write_local(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn eta_uses_hours_minutes_and_seconds_without_zero_hours_or_minutes() {
+        for (seconds, expected) in [
+            (0, "0s"),
+            (59, "59s"),
+            (60, "1m 0s"),
+            (3599, "59m 59s"),
+            (3600, "1h 0s"),
+            (3601, "1h 1s"),
+            (3661, "1h 1m 1s"),
+            (90061, "25h 1m 1s"),
+        ] {
+            assert_eq!(format_eta(Duration::from_secs(seconds)), expected);
+        }
+        assert_eq!(format_eta(Duration::from_millis(1999)), "1s");
+    }
 
     #[test]
     fn transfer_time_excludes_repeated_dialog_pauses() {

@@ -42,12 +42,10 @@ async fn main() -> anyhow::Result<()> {
 
     let cli = Cli::parse();
     debug!("CL arguments: {cli:#?}");
-    match cli.command.unwrap_or_else(|| {
-        Command::Copy(copy::CopyArgs {
-            session_name: "default".to_owned(),
-            ..Default::default()
-        })
-    }) {
+    match cli
+        .command
+        .unwrap_or_else(|| Command::Copy(copy::CopyArgs::default()))
+    {
         Command::Copy(args) => args.run().await,
         Command::StorageInfo { device } => {
             let address = match device {
