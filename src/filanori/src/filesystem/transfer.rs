@@ -3,6 +3,7 @@
 use super::{Error, Plugin, file_path, invalid_path, lock, resolve_device};
 use std::{
     fs::{self, File, OpenOptions},
+    future::Future,
     io::{self, Seek, SeekFrom, Write},
     ops::ControlFlow,
     path::Path,
@@ -154,9 +155,33 @@ impl Plugin {
         };
         let client = self.client(address)?;
         let mut progress = self.progress(&local.to_string_lossy(), remote);
+        let source_path = local.to_owned();
         self.runtime.block_on(async {
             let file = tokio::fs::File::from_std(file);
-            upload(&client, path, file, length, overwrite, &mut progress).await?;
+            upload(
+                &client,
+                path,
+                file,
+                length,
+                overwrite,
+                &mut progress,
+                || async {
+                    let file = tokio::fs::File::open(&source_path)
+                        .await
+                        .map_err(|error| WftError::UploadSource(Box::new(error)))?;
+                    let metadata = file
+                        .metadata()
+                        .await
+                        .map_err(|error| WftError::UploadSource(Box::new(error)))?;
+                    if !metadata.is_file() || metadata.len() != length {
+                        return Err(WftError::UploadSource(Box::new(io::Error::other(
+                            "source file changed during upload",
+                        ))));
+                    }
+                    Ok(file)
+                },
+            )
+            .await?;
             info!(size = length, "uploaded WFT file");
             Ok(())
         })
@@ -189,6 +214,15 @@ impl Plugin {
                 length,
                 overwrite,
                 &mut progress,
+                || async {
+                    let download = source.download(old_path, 0).await?;
+                    if download.total_size().is_some_and(|size| size != length) {
+                        return Err(WftError::UploadSource(Box::new(io::Error::other(
+                            "source file changed during upload",
+                        ))));
+                    }
+                    Ok(download.into_reader())
+                },
             )
             .await?;
             if is_move {
@@ -201,14 +235,20 @@ impl Plugin {
 }
 
 /// Uploads `length` bytes from `reader` to `path`, reporting progress from this thread.
-async fn upload(
+async fn upload<R, F, Fut>(
     client: &Wft,
     path: &str,
-    reader: impl AsyncRead + Send + Unpin + 'static,
+    reader: R,
     length: u64,
     overwrite: Overwrite,
     progress: &mut Progress,
-) -> Result<(), Error> {
+    reopen: F,
+) -> Result<(), Error>
+where
+    R: AsyncRead + Send + Unpin + 'static,
+    F: FnMut() -> Fut,
+    Fut: Future<Output = wft::Result<R>>,
+{
     let sent = Arc::new(AtomicU64::new(0));
     let cancelled = Arc::new(AtomicBool::new(false));
     // The body is read on runtime threads, but the host must be called from this one.
@@ -223,7 +263,7 @@ async fn upload(
             }
         }
     };
-    let upload = client.upload(path, reader, length, overwrite, observe);
+    let upload = client.upload_replayable(path, reader, length, overwrite, observe, reopen);
     tokio::pin!(upload);
     let mut ticker = tokio::time::interval(UPLOAD_REPORT_INTERVAL);
     let result = loop {

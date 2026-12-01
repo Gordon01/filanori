@@ -212,6 +212,47 @@ fn upload_creates_the_file_and_asks_before_replacing() {
 }
 
 #[test]
+fn upload_retries_an_interrupted_transfer() {
+    let device = Server::start();
+    device.add_dir("Download");
+    device.fail_uploads(1, false);
+    let source = open();
+    let target = format!("{}/Download/", root(&device));
+    let local = common::temp_dir("upload-retry");
+    let content = "x".repeat(64 * 1024);
+    let files = local_selection(&local, "up.txt", &content);
+    assert_eq!(
+        source.copy_in(&files, &target, TransferOptions::default()),
+        Ok(FS_FILE_OK)
+    );
+    assert_eq!(
+        device.file("Download/up.txt").as_deref(),
+        Some(content.as_bytes())
+    );
+}
+
+#[test]
+fn relay_reopens_an_interrupted_phone_source() {
+    let (a, b) = (Server::start(), Server::start());
+    let content = vec![6; 64 * 1024];
+    a.add_file("A/file", &content);
+    b.add_dir("B");
+    b.fail_uploads(1, false);
+    let source = open();
+    let from = format!("{}/A/", root(&a));
+    let files = Files::new(&from, vec![find(&source, &from, "file")]);
+    assert_eq!(
+        source.copy(
+            &files,
+            &format!("{}/B/", root(&b)),
+            TransferOptions::default()
+        ),
+        Ok(FS_FILE_OK)
+    );
+    assert_eq!(b.file("B/file"), Some(content));
+}
+
+#[test]
 fn a_missing_local_file_or_a_progress_stop_stores_nothing() {
     let device = Server::start();
     device.add_dir("Download");

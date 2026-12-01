@@ -42,9 +42,9 @@ pub enum Error {
     /// The target exists and overwriting was not requested.
     Exists,
     /// Reading from the device failed.
-    Read(WftError),
+    DeviceRead(Box<dyn std::error::Error + Send + Sync>),
     /// Modifying the device failed.
-    Modify(WftError),
+    DeviceModify(Box<dyn std::error::Error + Send + Sync>),
     /// Writing the local destination failed.
     Write(io::Error),
     /// Reading the local source failed.
@@ -59,7 +59,7 @@ impl Error {
     /// Classifies a failure of a request that modifies the device.
     fn modify(error: WftError) -> Self {
         match Self::from(error) {
-            Self::Read(error) => Self::Modify(error),
+            Self::DeviceRead(error) => Self::DeviceModify(error),
             other => other,
         }
     }
@@ -70,7 +70,8 @@ impl fmt::Display for Error {
         match self {
             Self::NotFound => f.write_str("not found"),
             Self::Exists => f.write_str("already exists"),
-            Self::Read(error) | Self::Modify(error) => error.fmt(f),
+            Self::DeviceRead(error) => write!(f, "device read failed: {error}"),
+            Self::DeviceModify(error) => write!(f, "device modification failed: {error}"),
             Self::Write(error) | Self::LocalRead(error) => error.fmt(f),
             Self::Plugin(error) => f.write_str(error),
             Self::Operation(error) => error.fmt(f),
@@ -80,13 +81,20 @@ impl fmt::Display for Error {
 
 impl From<WftError> for Error {
     fn from(error: WftError) -> Self {
-        match error {
+        match transfer_failure(&error) {
             WftError::HttpStatus { status: 404, .. } | WftError::NotFound(_) => Self::NotFound,
             WftError::AlreadyExists(_) => Self::Exists,
             WftError::Cancelled => Self::Operation(FileError::Aborted),
             WftError::RenameUnsupported(_) => Self::Operation(FileError::Unsupported),
-            error => Self::Read(error),
+            _ => Self::DeviceRead(Box::new(error)),
         }
+    }
+}
+
+fn transfer_failure(error: &WftError) -> &WftError {
+    match error {
+        WftError::UploadRecovery { error, .. } => transfer_failure(error),
+        error => error,
     }
 }
 
@@ -104,9 +112,9 @@ impl From<Error> for FileError {
         match error {
             Error::NotFound => Self::NotFound,
             Error::Exists => Self::Exists,
-            Error::Write(_) | Error::Modify(_) => Self::Write,
+            Error::Write(_) | Error::DeviceModify(_) => Self::Write,
             Error::Operation(error) => error,
-            Error::Read(_) | Error::LocalRead(_) | Error::Plugin(_) => Self::Read,
+            Error::DeviceRead(_) | Error::LocalRead(_) | Error::Plugin(_) => Self::Read,
         }
     }
 }
