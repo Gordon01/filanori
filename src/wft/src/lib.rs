@@ -249,6 +249,44 @@ struct ApiErrorResponse {
 /// Result type returned by the WFT client.
 pub type Result<T> = core::result::Result<T, Error>;
 
+/// The kind of network problem reported by a WFT request.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum NetworkFailureKind {
+    /// The request could not be constructed.
+    #[error("could not construct a request for the phone")]
+    RequestConstruction,
+    /// The phone did not respond before the request timed out.
+    #[error("the phone did not respond in time")]
+    Timeout,
+    /// A connection to the phone could not be established.
+    #[error("could not connect to the phone; check Wi-Fi and its file-transfer server")]
+    Connection,
+    /// The response body could not be read.
+    #[error("the transfer response was interrupted")]
+    ResponseBody,
+    /// The response body could not be decoded.
+    #[error("the phone returned an invalid response")]
+    ResponseDecode,
+    /// The request failed for another network reason.
+    #[error("the request to the phone failed")]
+    Other,
+}
+
+/// A network failure with a stable, dependency-independent classification.
+#[derive(Debug, thiserror::Error)]
+#[error("{kind}")]
+pub struct NetworkFailure {
+    kind: NetworkFailureKind,
+    diagnostic: String,
+}
+
+impl NetworkFailure {
+    /// Returns the network failure category.
+    pub fn kind(&self) -> NetworkFailureKind {
+        self.kind
+    }
+}
+
 /// Errors returned by the WFT client.
 #[non_exhaustive]
 #[derive(thiserror::Error, Debug)]
@@ -257,7 +295,7 @@ pub enum Error {
     #[error("WFT API error: {0}")]
     Api(String),
     /// The server returned a non-success HTTP status.
-    #[error("HTTP request to {url} failed with status {status}: {body}")]
+    #[error("the phone returned HTTP {status}")]
     HttpStatus {
         url: String,
         status: u16,
@@ -268,7 +306,22 @@ pub enum Error {
     InvalidUrl(String),
     /// The HTTP client could not be built or a request failed.
     #[error("network failure: {0}")]
-    NetworkFailure(#[from] reqwest::Error),
+    NetworkFailure(NetworkFailure),
+    /// Reading or reopening an upload source failed.
+    #[error("cannot read upload source: {0}")]
+    UploadSource(#[source] Box<dyn std::error::Error + Send + Sync>),
+    /// The upload was accepted, but its result could not be verified.
+    #[error("upload accepted but could not be verified: {0}")]
+    UploadVerification(#[source] Box<Error>),
+    /// Recovery failed after an upload error; the original error remains primary.
+    #[error("{error}; upload recovery also failed: {recovery}")]
+    UploadRecovery {
+        /// The initiating failure.
+        error: Box<Error>,
+        /// The failure while checking, cleaning up, or reopening.
+        #[source]
+        recovery: Box<Error>,
+    },
     /// The WFT ping response body was larger than expected.
     #[error("ping response exceeded {MAX_PING_BODY} bytes")]
     OversizedPingResponse,
@@ -277,7 +330,7 @@ pub enum Error {
     Discovery(String),
     /// A JSON response could not be decoded.
     #[error("unexpected data format: {0}")]
-    UnexpectedFormat(#[from] serde_json::Error),
+    UnexpectedFormat(String),
     /// The ping endpoint did not return `pong`.
     #[error("unexpected ping response: {0}")]
     UnexpectedPingResponse(String),
@@ -310,6 +363,34 @@ pub enum Error {
     UnexpectedResponse(String),
 }
 
+impl From<reqwest::Error> for Error {
+    fn from(source: reqwest::Error) -> Self {
+        let kind = if source.is_builder() {
+            NetworkFailureKind::RequestConstruction
+        } else if source.is_timeout() {
+            NetworkFailureKind::Timeout
+        } else if source.is_connect() {
+            NetworkFailureKind::Connection
+        } else if source.is_body() {
+            NetworkFailureKind::ResponseBody
+        } else if source.is_decode() {
+            NetworkFailureKind::ResponseDecode
+        } else {
+            NetworkFailureKind::Other
+        };
+        Self::NetworkFailure(NetworkFailure {
+            kind,
+            diagnostic: format!("{source:?}"),
+        })
+    }
+}
+
+impl From<serde_json::Error> for Error {
+    fn from(error: serde_json::Error) -> Self {
+        Self::UnexpectedFormat(error.to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -340,7 +421,11 @@ mod tests {
         });
         let error = Wft::new(address).await.unwrap_err();
         assert!(
-            matches!(&error, Error::NetworkFailure(error) if error.is_timeout()),
+            matches!(
+                &error,
+                Error::NetworkFailure(error)
+                    if error.kind() == NetworkFailureKind::Timeout
+            ),
             "{error:?}"
         );
     }

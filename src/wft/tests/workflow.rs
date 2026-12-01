@@ -519,23 +519,298 @@ async fn upload_progress_reports_cumulative_bytes() {
 }
 
 #[tokio::test]
-async fn an_upload_reader_error_is_not_cancellation() {
+async fn interrupted_upload_reopens_and_replaces_only_its_partial_file() {
     let server = Server::start();
     let wft = connect(&server).await;
-    let reader = StreamReader::new(stream::iter([Err::<Bytes, _>(io::Error::other(
-        "source failed",
-    ))]));
-    let result = wft
-        .upload("Download/error", reader, 1, Overwrite::Fail, |_| {
+    let content = vec![7; 64 * 1024];
+    server.fail_uploads(1, false);
+    let reopens = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let observed = Arc::clone(&reopens);
+    let positions = Arc::new(Mutex::new(Vec::new()));
+    let observed_positions = Arc::clone(&positions);
+    let retry_content = content.clone();
+    wft.upload_replayable(
+        "Download/retry",
+        Cursor::new(content.clone()),
+        content.len() as u64,
+        Overwrite::Fail,
+        move |bytes| {
+            observed_positions.lock().unwrap().push(bytes);
             ControlFlow::Continue(())
-        })
-        .await;
+        },
+        move || {
+            observed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            std::future::ready(Ok(Cursor::new(retry_content.clone())))
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(server.file("Download/retry"), Some(content));
+    assert_eq!(server.trash_names(), ["retry"]);
+    assert_eq!(reopens.load(std::sync::atomic::Ordering::Relaxed), 1);
+    assert!(
+        positions
+            .lock()
+            .unwrap()
+            .windows(2)
+            .any(|window| window[0] > 0 && window[1] == 0),
+        "progress should reset before replaying an upload"
+    );
+}
 
+#[tokio::test]
+async fn a_lost_upload_response_does_not_repeat_a_completed_upload() {
+    let server = Server::start();
+    let wft = connect(&server).await;
+    server.fail_uploads(1, true);
+    wft.upload_replayable(
+        "Download/complete",
+        Cursor::new(b"complete".to_vec()),
+        8,
+        Overwrite::Fail,
+        |_| ControlFlow::Continue(()),
+        || async { panic!("completed uploads must not be replayed") },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        server.file("Download/complete").as_deref(),
+        Some(&b"complete"[..])
+    );
+    assert!(server.trash_names().is_empty());
+}
+
+#[tokio::test]
+async fn upload_verification_retries_without_reuploading() {
+    let server = Server::start();
+    let wft = connect(&server).await;
+    server.fail_upload_checks(2);
+    wft.upload(
+        "Download/check",
+        Cursor::new(b"ok".to_vec()),
+        2,
+        Overwrite::Fail,
+        |_| ControlFlow::Continue(()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(server.file("Download/check").as_deref(), Some(&b"ok"[..]));
+    assert_eq!(
+        server
+            .take_requests()
+            .iter()
+            .filter(|request| request.starts_with("POST "))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn upload_retries_are_bounded_and_leave_no_partial_file() {
+    let server = Server::start();
+    let wft = connect(&server).await;
+    server.fail_uploads(10, false);
+    let content = vec![4; 32 * 1024];
+    let retry_content = content.clone();
+    let result = wft
+        .upload_replayable(
+            "Download/fail",
+            Cursor::new(content),
+            retry_content.len() as u64,
+            Overwrite::Fail,
+            |_| ControlFlow::Continue(()),
+            move || std::future::ready(Ok(Cursor::new(retry_content.clone()))),
+        )
+        .await;
     assert!(
         matches!(result, Err(Error::NetworkFailure(_))),
         "{result:?}"
     );
+    assert!(server.file("Download/fail").is_none());
+    assert_eq!(server.trash_names().len(), 3);
+}
+
+#[tokio::test]
+async fn server_errors_are_retried_without_keeping_a_stored_file() {
+    let server = Server::start();
+    let wft = connect(&server).await;
+    server.fail_uploads_with_status(1, 500);
+    let content = vec![5; 32 * 1024];
+    let retry_content = content.clone();
+    wft.upload_replayable(
+        "Download/retried",
+        Cursor::new(content.clone()),
+        content.len() as u64,
+        Overwrite::Fail,
+        |_| ControlFlow::Continue(()),
+        move || std::future::ready(Ok(Cursor::new(retry_content.clone()))),
+    )
+    .await
+    .unwrap();
+    assert_eq!(server.file("Download/retried"), Some(content));
+    assert_eq!(server.trash_names().len(), 1);
+
+    server.fail_uploads_with_status(10, 500);
+    let content = vec![6; 32 * 1024];
+    let retry_content = content.clone();
+    let result = wft
+        .upload_replayable(
+            "Download/exhausted",
+            Cursor::new(content.clone()),
+            content.len() as u64,
+            Overwrite::Fail,
+            |_| ControlFlow::Continue(()),
+            move || std::future::ready(Ok(Cursor::new(retry_content.clone()))),
+        )
+        .await;
+    assert!(
+        matches!(result, Err(Error::HttpStatus { status: 500, .. })),
+        "{result:?}"
+    );
+    assert!(server.file("Download/exhausted").is_none());
+
+    server.fail_uploads_with_status(1, 500);
+    let result = wft
+        .upload(
+            "Download/once",
+            Cursor::new(vec![7; 32 * 1024]),
+            32 * 1024,
+            Overwrite::Fail,
+            |_| ControlFlow::Continue(()),
+        )
+        .await;
+    assert!(
+        matches!(result, Err(Error::HttpStatus { status: 500, .. })),
+        "{result:?}"
+    );
+    assert!(server.file("Download/once").is_none());
+}
+
+#[tokio::test]
+async fn replayable_upload_does_not_retry_source_errors_or_cancellation() {
+    let server = Server::start();
+    let wft = connect(&server).await;
+    let reader = || {
+        StreamReader::new(stream::iter([Err::<Bytes, _>(io::Error::other(
+            "source failed",
+        ))]))
+    };
+    let result = wft
+        .upload_replayable(
+            "Download/source-error",
+            reader(),
+            1,
+            Overwrite::Fail,
+            |_| ControlFlow::Continue(()),
+            || async { panic!("source errors must not be replayed") },
+        )
+        .await;
+    assert!(matches!(result, Err(Error::UploadSource(_))), "{result:?}");
+
+    let result = wft
+        .upload_replayable(
+            "Download/cancelled",
+            Cursor::new(vec![1; 32 * 1024]),
+            32 * 1024,
+            Overwrite::Fail,
+            |_| ControlFlow::Break(()),
+            || async { panic!("cancelled uploads must not be replayed") },
+        )
+        .await;
+    assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+}
+
+#[tokio::test]
+async fn upload_reports_failure_to_reopen_the_source() {
+    let server = Server::start();
+    let wft = connect(&server).await;
+    server.fail_uploads(1, false);
+    let result = wft
+        .upload_replayable(
+            "Download/reopen",
+            Cursor::new(vec![2; 32 * 1024]),
+            32 * 1024,
+            Overwrite::Fail,
+            |_| ControlFlow::Continue(()),
+            || async {
+                Err(Error::UploadSource(Box::new(io::Error::other(
+                    "source disappeared",
+                ))))
+            },
+        )
+        .await;
+    let Error::UploadRecovery { error, recovery } = result.unwrap_err() else {
+        panic!("expected the original failure and the reopen failure");
+    };
+    assert!(matches!(*error, Error::NetworkFailure(_)));
+    let Error::UploadSource(source) = *recovery else {
+        panic!("expected a source error")
+    };
+    assert_eq!(
+        source.downcast_ref::<io::Error>().unwrap().kind(),
+        io::ErrorKind::Other
+    );
+    assert!(source.to_string().contains("source disappeared"));
+    assert!(server.file("Download/reopen").is_none());
+}
+
+#[tokio::test]
+async fn an_upload_reader_error_is_not_cancellation() {
+    let server = Server::start();
+    let wft = connect(&server).await;
+    let reader = StreamReader::new(stream::iter([Err::<Bytes, _>(io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        "source failed",
+    ))]));
+    let error = wft
+        .upload("Download/error", reader, 1, Overwrite::Fail, |_| {
+            ControlFlow::Continue(())
+        })
+        .await
+        .unwrap_err();
+    let Error::UploadSource(source) = error else {
+        panic!("{error:?}")
+    };
+    assert_eq!(
+        source.downcast_ref::<io::Error>().unwrap().kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    assert_eq!(source.to_string(), "source failed");
     assert!(server.file("Download/error").is_none());
+}
+
+#[tokio::test]
+async fn recovery_failure_retains_the_original_transfer_error() {
+    let server = Server::start();
+    let wft = connect(&server).await;
+    server.fail_uploads(1, false);
+    server.fail_upload_checks(3);
+    let error = wft
+        .upload_replayable(
+            "Download/error",
+            Cursor::new(vec![1; 32768]),
+            32768,
+            Overwrite::Fail,
+            |_| ControlFlow::Continue(()),
+            || async { panic!("failed recovery must not replay the upload") },
+        )
+        .await
+        .unwrap_err();
+    let Error::UploadRecovery { error, recovery } = error else {
+        panic!("expected both transfer and recovery errors");
+    };
+    let Error::NetworkFailure(original) = *error else {
+        panic!("{error:?}")
+    };
+    let Error::NetworkFailure(recovery) = *recovery else {
+        panic!("{recovery:?}")
+    };
+    assert_ne!(
+        format!("{original:?}"),
+        format!("{recovery:?}"),
+        "the original and recovery network diagnostics should remain distinct"
+    );
+    assert!(server.file("Download/error").is_some());
 }
 
 #[tokio::test]

@@ -128,6 +128,7 @@ fn reason(status: u16) -> &'static str {
         409 => "Conflict",
         415 => "Unsupported Media Type",
         416 => "Range Not Satisfiable",
+        500 => "Internal Server Error",
         _ => "Status",
     }
 }
