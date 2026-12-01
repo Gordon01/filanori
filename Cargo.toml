@@ -16,7 +16,7 @@ tokio = "1"
 tokio-util = "0.7"
 tracing = "0.1"
 tracing-subscriber = "0.3"
-wft = { path = "src/wft" }
+wft = { path = "src/wft", version = "0.0.4" }
 wft-mock = { path = "src/wft-mock" }
 wfx = { path = "src/wfx" }
 bytes = "1"

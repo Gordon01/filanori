@@ -6,7 +6,10 @@ license.workspace = true
 description = "Resumable copying of files and folders between Android phones running WiFi File Transfer and computers"
 homepage = "https://github.com/Gordon01/filanori"
 repository = "https://github.com/Gordon01/filanori"
-keywords = ["android", "file-transfer", "wifi"]
+readme = "README.md"
+rust-version = "1.98"
+include = ["/src", "/tests", "/README.md"]
+keywords = ["android", "file-transfer", "wifi", "phone", "resumable"]
 categories = ["command-line-utilities", "network-programming"]
 
 [dependencies]
