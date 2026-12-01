@@ -3,10 +3,11 @@
 use std::{
     net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 
-use anyhow::Context;
+use anyhow::{Context, Result};
 use dialoguer::{Input, Select};
 use indicatif::{HumanBytes, ProgressBar};
 use tokio::sync::watch;
@@ -23,7 +24,7 @@ const FIRST_FOUND_GRACE: Duration = Duration::from_millis(300);
 struct Found {
     servers: Vec<DiscoveredServer>,
     running: bool,
-    error: Option<String>,
+    error: Option<Arc<anyhow::Error>>,
 }
 
 impl Found {
@@ -48,12 +49,14 @@ impl Found {
 /// Phone discovery running in the background while the user is prompted.
 pub struct Picker {
     state: watch::Sender<Found>,
+    verbose: bool,
 }
 
 impl Picker {
-    pub fn start() -> Self {
+    pub fn start(verbose: bool) -> Self {
         let picker = Self {
             state: watch::Sender::new(Found::default()),
+            verbose,
         };
         picker.restart();
         picker
@@ -82,7 +85,9 @@ impl Picker {
             .await;
             state.send_modify(|found| {
                 found.running = false;
-                found.error = result.err().map(|error| error.to_string());
+                found.error = result.err().map(|error| {
+                    Arc::new(anyhow::Error::new(error).context("Phone discovery failed"))
+                });
             });
         });
     }
@@ -110,7 +115,7 @@ impl Picker {
     }
 
     /// Asks for a phone among discovered ones or an address typed by the user.
-    pub async fn pick_phone(&self) -> anyhow::Result<SocketAddr> {
+    pub async fn pick_phone(&self) -> Result<SocketAddr> {
         loop {
             match self.pick_device("Phone", false, None).await? {
                 Device::Phone(address) => return Ok(address),
@@ -131,7 +136,7 @@ impl Picker {
         role: Role,
         storage: Option<String>,
         source: Option<&Endpoint>,
-    ) -> anyhow::Result<Endpoint> {
+    ) -> Result<Endpoint> {
         let exclude = match source {
             Some(Endpoint::Phone { address, .. }) => Some(address.ip()),
             _ => None,
@@ -151,7 +156,7 @@ impl Picker {
             match picked {
                 Ok(Some(endpoint)) => return Ok(endpoint),
                 Ok(None) => {}
-                Err(error) => eprintln!("{error:#}"),
+                Err(error) => crate::print_error(&error, self.verbose),
             }
         }
     }
@@ -161,7 +166,7 @@ impl Picker {
         label: &str,
         local: bool,
         exclude: Option<IpAddr>,
-    ) -> anyhow::Result<Device> {
+    ) -> Result<Device> {
         if self.state.borrow().running {
             self.wait(false).await;
         }
@@ -175,7 +180,7 @@ impl Picker {
                 )
             };
             if let Some(error) = error {
-                eprintln!("Phone discovery failed: {error}");
+                crate::print_error(&error, self.verbose);
             }
             let mut items: Vec<_> = servers
                 .iter()
@@ -199,8 +204,9 @@ impl Picker {
                     .with_prompt(prompt)
                     .items(&items)
                     .interact_opt()
-            })?
-            .context("Cancelled")?;
+            })
+            .context("Cannot read device choice")?
+            .ok_or_else(|| anyhow::anyhow!("Cancelled"))?;
             let extra = choice.checked_sub(servers.len());
             return Ok(match (extra, local) {
                 (None, _) => Device::Phone(servers[choice].address),
@@ -214,7 +220,8 @@ impl Picker {
                                 "Phone address (IP or IP:port)"
                             })
                             .interact_text()
-                    })?;
+                    })
+                    .context("Cannot read path or address")?;
                     Device::Typed(typed)
                 }
                 _ => {
@@ -263,12 +270,7 @@ enum Step {
 
 impl Listing {
     /// Shows one browser menu; `None` means going back to the device menu.
-    fn browse_menu(
-        &self,
-        location: &str,
-        at_root: bool,
-        role: Role,
-    ) -> anyhow::Result<Option<Step>> {
+    fn browse_menu(&self, location: &str, at_root: bool, role: Role) -> Result<Option<Step>> {
         let mut steps = vec![(
             match role {
                 Role::Source => "[Copy this directory]",
@@ -300,7 +302,8 @@ impl Listing {
             .items(&labels)
             .default(0)
             .max_length(20)
-            .interact_opt()?
+            .interact_opt()
+            .context("Cannot read directory choice")?
         else {
             return Ok(None);
         };
@@ -309,7 +312,8 @@ impl Listing {
                 let name: String = Input::new()
                     .with_prompt("New directory name")
                     .validate_with(|name: &String| validate_name(name).map_err(|e| e.to_string()))
-                    .interact_text()?;
+                    .interact_text()
+                    .context("Cannot read directory name")?;
                 Step::Create(name)
             }
             step => step,
@@ -346,7 +350,7 @@ impl Picker {
         address: SocketAddr,
         storage: Option<String>,
         role: Role,
-    ) -> anyhow::Result<Option<Endpoint>> {
+    ) -> Result<Option<Endpoint>> {
         let endpoint = |directory: String| Endpoint::Phone {
             address,
             storage: storage.clone(),
@@ -368,7 +372,7 @@ impl Picker {
                     }
                 }
                 Err(error) => {
-                    eprintln!("Cannot list {}: {error:#}", endpoint(directory.clone()));
+                    crate::print_error(&error, self.verbose);
                     Listing {
                         directories: Vec::new(),
                         files: Vec::new(),
@@ -396,11 +400,13 @@ impl Picker {
         }
     }
 
-    fn browse_local(&self, start: PathBuf, role: Role) -> anyhow::Result<Option<Endpoint>> {
+    fn browse_local(&self, start: PathBuf, role: Role) -> Result<Option<Endpoint>> {
         let mut directory = start;
         loop {
             let listing = Listing::from_local_dir(&directory).unwrap_or_else(|error| {
-                eprintln!("Cannot list {}: {error}", directory.display());
+                let error = anyhow::Error::new(error)
+                    .context(format!("Cannot list {}", directory.display()));
+                crate::print_error(&error, self.verbose);
                 Listing {
                     directories: Vec::new(),
                     files: Vec::new(),

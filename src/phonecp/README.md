@@ -76,6 +76,7 @@ and `phonecp storage-info` to list a phone's storage.
   names are rejected.
 
 Run `phonecp --help` or `phonecp copy --help` for all options.
+Errors include recovery guidance; add `--verbose` for the full technical report.
 
 ## License
 

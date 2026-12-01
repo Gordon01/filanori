@@ -5,10 +5,9 @@ mod endpoint;
 mod picker;
 mod session;
 
-use std::io::IsTerminal;
+use std::{io::IsTerminal, process::ExitCode};
 
-use anyhow::Context;
-
+use anyhow::{Context, Result, anyhow, bail};
 use clap::{Parser, Subcommand};
 use tracing::debug;
 use tracing_subscriber::EnvFilter;
@@ -18,6 +17,9 @@ use wft::Wft;
 #[derive(Debug, Parser)]
 #[command(version)]
 struct Cli {
+    /// Include technical error reports.
+    #[arg(long, global = true)]
+    verbose: bool,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -34,30 +36,58 @@ enum Command {
 }
 
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn main() -> ExitCode {
+    let cli = Cli::parse();
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env())
         .with_writer(std::io::stderr)
         .init();
 
-    let cli = Cli::parse();
     debug!("CL arguments: {cli:#?}");
-    match cli
-        .command
-        .unwrap_or_else(|| Command::Copy(copy::CopyArgs::default()))
-    {
-        Command::Copy(args) => args.run().await,
+    match run(cli.command, cli.verbose).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            print_error(&error, cli.verbose);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn print_error(error: &anyhow::Error, verbose: bool) {
+    eprintln!("error: {}", format_error(error, verbose));
+}
+
+fn format_error(error: &anyhow::Error, verbose: bool) -> String {
+    let mut message = format!("{error:#}");
+    if verbose {
+        for cause in error.chain().skip(1) {
+            message.push_str(&format!("\n  Debug: {cause:?}"));
+        }
+    }
+    message
+}
+
+async fn run(command: Option<Command>, verbose: bool) -> Result<()> {
+    match command.unwrap_or_else(|| Command::Copy(copy::CopyArgs::default())) {
+        Command::Copy(args) => args.run(verbose).await,
         Command::StorageInfo { device } => {
             let address = match device {
                 Some(device) => wft::device_address(device.trim_matches('/'))
-                    .with_context(|| format!("Not a phone address: {device}"))?,
+                    .ok_or_else(|| anyhow!("Not a phone address: {device}"))?,
                 None if std::io::stdin().is_terminal() && std::io::stderr().is_terminal() => {
-                    picker::Picker::start().pick_phone().await?
+                    picker::Picker::start(verbose).pick_phone().await?
                 }
-                None => anyhow::bail!("A phone address is required in non-interactive mode"),
+                None => bail!("A phone address is required in non-interactive mode"),
             };
-            let wft = Wft::new(address).await?;
-            println!("{}", wft.storages().await?);
+            let wft = Wft::new(address)
+                .await
+                .with_context(|| format!("Cannot read storage information from {address}"))?;
+            println!(
+                "{}",
+                wft.storages()
+                    .await
+                    .with_context(|| format!("Cannot read storage information from {address}"))?
+            );
             Ok(())
         }
     }

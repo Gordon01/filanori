@@ -5,7 +5,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use anyhow::{Context, ensure};
+use anyhow::{Context, Result, anyhow, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -77,18 +77,27 @@ impl Session {
         source: &Endpoint,
         destination: &Endpoint,
         name: &str,
-    ) -> anyhow::Result<Self> {
-        std::fs::create_dir_all(directory)?;
-        let identity = serde_json::to_string(&(source, destination, name))?;
+    ) -> Result<Self> {
+        std::fs::create_dir_all(directory)
+            .with_context(|| format!("Cannot create session directory {}", directory.display()))?;
+        let identity = serde_json::to_string(&(source, destination, name))
+            .context("Cannot encode session identity")?;
         let key = format!("{:x}", Sha256::digest(identity.as_bytes()));
         let lock = File::options()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
-            .open(directory.join(format!("{key}.lock")))?;
-        lock.try_lock()
-            .context("This session is already running in another process")?;
+            .open(directory.join(format!("{key}.lock")))
+            .with_context(|| format!("Cannot open session lock in {}", directory.display()))?;
+        lock.try_lock().map_err(|error| match error {
+            std::fs::TryLockError::WouldBlock => {
+                anyhow!("This session is already running in another process")
+            }
+            std::fs::TryLockError::Error(error) => {
+                anyhow::Error::new(error).context("Cannot lock session")
+            }
+        })?;
         let manifest_path = directory.join(format!("{key}.json"));
         let manifest: Option<Manifest> = match File::open(&manifest_path) {
             Ok(file) => Some(
@@ -96,7 +105,10 @@ impl Session {
                     .context("Invalid session snapshot")?,
             ),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(error.into()),
+            Err(error) => {
+                return Err(anyhow::Error::new(error)
+                    .context(format!("Cannot read {}", manifest_path.display())));
+            }
         };
         if let Some(manifest) = &manifest {
             ensure!(
@@ -108,8 +120,11 @@ impl Session {
             .read(true)
             .append(true)
             .create(true)
-            .open(directory.join(format!("{key}.jsonl")))?;
-        File::open(directory)?.sync_all()?;
+            .open(directory.join(format!("{key}.jsonl")))
+            .with_context(|| format!("Cannot open session journal in {}", directory.display()))?;
+        File::open(directory)
+            .and_then(|file| file.sync_all())
+            .with_context(|| format!("Cannot sync session directory {}", directory.display()))?;
         let mut session = Self {
             manifest_path,
             identity,
@@ -121,13 +136,19 @@ impl Session {
         Ok(session)
     }
 
-    fn replay(&mut self) -> anyhow::Result<()> {
-        let mut reader = BufReader::new(self.journal.try_clone()?);
+    fn replay(&mut self) -> Result<()> {
+        let mut reader = BufReader::new(
+            self.journal
+                .try_clone()
+                .context("Cannot read session journal")?,
+        );
         let mut offset = 0u64;
         let mut line = Vec::new();
         loop {
             line.clear();
-            let length = reader.read_until(b'\n', &mut line)?;
+            let length = reader
+                .read_until(b'\n', &mut line)
+                .context("Cannot read session journal")?;
             if length == 0 {
                 break;
             }
@@ -137,8 +158,12 @@ impl Session {
                     offset,
                     "Discarding incomplete final session progress record"
                 );
-                self.journal.set_len(offset)?;
-                self.journal.sync_all()?;
+                self.journal
+                    .set_len(offset)
+                    .context("Cannot repair session journal")?;
+                self.journal
+                    .sync_all()
+                    .context("Cannot sync repaired session journal")?;
                 break;
             }
             let record: Record =
@@ -166,13 +191,16 @@ impl Session {
         directories: Vec<DirectoryEntry>,
         files: Vec<FileEntry>,
         policy: Conflict,
-    ) -> anyhow::Result<()> {
+    ) -> Result<()> {
         let manifest = Manifest {
             version: 1,
             identity: self.identity.clone(),
             generation: format!(
                 "{}-{}",
-                SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .context("System clock is before the Unix epoch")?
+                    .as_nanos(),
                 std::process::id()
             ),
             policy,
@@ -182,19 +210,32 @@ impl Session {
         let parent = self
             .manifest_path
             .parent()
-            .context("Missing session directory")?;
-        let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+            .ok_or_else(|| anyhow!("Missing session directory"))?;
+        let mut temporary = tempfile::NamedTempFile::new_in(parent)
+            .with_context(|| format!("Cannot create session snapshot in {}", parent.display()))?;
         {
             let mut writer = BufWriter::new(temporary.as_file_mut());
-            serde_json::to_writer(&mut writer, &manifest)?;
-            writer.flush()?;
+            serde_json::to_writer(&mut writer, &manifest)
+                .context("Cannot encode session snapshot")?;
+            writer.flush().context("Cannot write session snapshot")?;
         }
-        temporary.as_file().sync_all()?;
-        temporary.persist(&self.manifest_path)?;
-        File::open(parent)?.sync_all()?;
+        temporary
+            .as_file()
+            .sync_all()
+            .context("Cannot sync session snapshot")?;
+        temporary
+            .persist(&self.manifest_path)
+            .with_context(|| format!("Cannot save {}", self.manifest_path.display()))?;
+        File::open(parent)
+            .and_then(|file| file.sync_all())
+            .with_context(|| format!("Cannot sync session directory {}", parent.display()))?;
         // The generation makes old records harmless if the process dies before truncation.
-        self.journal.set_len(0)?;
-        self.journal.sync_all()?;
+        self.journal
+            .set_len(0)
+            .context("Cannot clear session journal")?;
+        self.journal
+            .sync_all()
+            .context("Cannot sync cleared session journal")?;
         self.manifest = Some(manifest);
         Ok(())
     }
@@ -277,53 +318,57 @@ impl Session {
             })
     }
 
-    pub fn mark_file(&mut self, index: usize, state: FileState) -> anyhow::Result<()> {
+    pub fn mark_file(&mut self, index: usize, state: FileState) -> Result<()> {
         self.append(Event::File { index, state })
     }
 
-    pub fn mark_directory(&mut self, index: usize) -> anyhow::Result<()> {
+    pub fn mark_directory(&mut self, index: usize) -> Result<()> {
         self.append(Event::Directory { index })
     }
 
-    pub fn set_policy(&mut self, policy: Conflict) -> anyhow::Result<()> {
+    pub fn set_policy(&mut self, policy: Conflict) -> Result<()> {
         if self.policy() != Some(policy) {
             self.append(Event::Policy { policy })?;
         }
         Ok(())
     }
 
-    fn append(&mut self, event: Event) -> anyhow::Result<()> {
+    fn append(&mut self, event: Event) -> Result<()> {
         let manifest = self
             .manifest
             .as_mut()
-            .context("Session snapshot is missing")?;
+            .ok_or_else(|| anyhow!("Session snapshot is missing"))?;
         let record = Record {
             generation: manifest.generation.clone(),
             event,
         };
-        let mut line = serde_json::to_vec(&record)?;
+        let mut line = serde_json::to_vec(&record).context("Cannot encode session progress")?;
         line.push(b'\n');
-        self.journal.write_all(&line)?;
-        self.journal.sync_all()?;
+        self.journal
+            .write_all(&line)
+            .context("Cannot write session progress")?;
+        self.journal
+            .sync_all()
+            .context("Cannot sync session progress")?;
         apply(manifest, record.event)?;
         Ok(())
     }
 }
 
-fn apply(manifest: &mut Manifest, event: Event) -> anyhow::Result<()> {
+fn apply(manifest: &mut Manifest, event: Event) -> Result<()> {
     match event {
         Event::File { index, state } => {
             manifest
                 .files
                 .get_mut(index)
-                .context("Invalid file index in progress record")?
+                .ok_or_else(|| anyhow!("Invalid file index in progress record"))?
                 .state = state;
         }
         Event::Directory { index } => {
             manifest
                 .directories
                 .get_mut(index)
-                .context("Invalid directory index in progress record")?
+                .ok_or_else(|| anyhow!("Invalid directory index in progress record"))?
                 .done = true;
         }
         Event::Policy { policy } => manifest.policy = policy,
@@ -417,5 +462,22 @@ mod tests {
         let session = Session::open(root.path(), &source, &destination, "test").unwrap();
         assert_eq!(session.totals(), (1, 0, 0));
         assert_eq!(session.plan_chunk(u64::MAX)[0].1.state, FileState::Pending);
+    }
+
+    #[test]
+    fn a_failed_progress_write_does_not_claim_a_durable_checkpoint() {
+        let root = tempfile::TempDir::new().unwrap();
+        let (source, destination) = endpoints(root.path());
+        let mut session = Session::open(root.path(), &source, &destination, "test").unwrap();
+        save(&mut session);
+        session.journal = File::open(session.manifest_path.with_extension("jsonl")).unwrap();
+        let error = session.mark_file(0, FileState::Done).unwrap_err();
+        assert!(error.downcast_ref::<std::io::Error>().is_some());
+        let message = format!("{error:#}");
+        assert!(
+            message.contains("Cannot write session progress"),
+            "{message}"
+        );
+        assert_eq!(session.totals(), (1, 0, 0));
     }
 }

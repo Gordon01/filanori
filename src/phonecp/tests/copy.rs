@@ -150,6 +150,109 @@ fn recursive_copy_across_all_endpoint_pairs_and_single_file() {
 }
 
 #[test]
+fn interrupted_uploads_retry_for_local_and_phone_sources() {
+    let workspace = TempDir::new().unwrap();
+    let state = workspace.path().join("state");
+    let local = workspace.path().join("source");
+    std::fs::create_dir(&local).unwrap();
+    let content = vec![3; 64 * 1024];
+    std::fs::write(local.join("file"), &content).unwrap();
+    let source = Server::start();
+    let destination = Server::start();
+    source.fail_uploads(1, false);
+    success(copy(
+        local.to_str().unwrap(),
+        &phone(&source, "tree"),
+        &state,
+        "fail",
+    ));
+    assert_eq!(source.file("tree/file"), Some(content.clone()));
+    destination.fail_uploads(1, false);
+    success(copy(
+        &phone(&source, "tree"),
+        &phone(&destination, "tree"),
+        &state,
+        "fail",
+    ));
+    assert_eq!(destination.file("tree/file"), Some(content));
+}
+
+#[test]
+fn exhausted_upload_verification_reports_a_concise_error() {
+    let workspace = TempDir::new().unwrap();
+    let local = workspace.path().join("source");
+    std::fs::create_dir(&local).unwrap();
+    std::fs::write(local.join("file"), b"content").unwrap();
+    let destination = Server::start();
+    destination.fail_upload_checks(3);
+    let output = copy(
+        local.to_str().unwrap(),
+        &phone(&destination, "tree"),
+        &workspace.path().join("state"),
+        "fail",
+    );
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Cannot copy \"file\""), "{stderr}");
+    assert!(
+        stderr.contains("rerun the same command to resume"),
+        "{stderr}"
+    );
+    assert_eq!(
+        stderr.matches(&destination.address.to_string()).count(),
+        1,
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("upload accepted but could not be verified"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("could not be verified"), "{stderr}");
+    assert!(!stderr.contains("Copy complete"), "{stderr}");
+    assert!(!stderr.contains("Caused by:"), "{stderr}");
+    assert!(!stderr.contains("/api/directory/"), "{stderr}");
+    assert_eq!(
+        destination.file("tree/file").as_deref(),
+        Some(&b"content"[..])
+    );
+}
+
+#[test]
+fn verbose_errors_preserve_technical_causes_and_work_before_or_after_subcommands() {
+    let server = Server::start();
+    let address = server.address.to_string();
+    drop(server);
+    for args in [
+        vec!["storage-info", &address],
+        vec!["--verbose", "storage-info", &address],
+        vec!["storage-info", &address, "--verbose"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_phonecp"))
+            .args(&args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("Cannot read storage information"),
+            "{stderr}"
+        );
+        if args.contains(&"--verbose") {
+            assert!(stderr.contains("http://"), "{stderr}");
+            assert!(stderr.contains("Connection refused"), "{stderr}");
+        } else {
+            assert!(
+                stderr.contains("could not connect to the phone"),
+                "{stderr}"
+            );
+            assert!(stderr.contains("file-transfer server"), "{stderr}");
+            assert!(!stderr.contains("http://"), "{stderr}");
+        }
+    }
+}
+
+#[test]
 fn resume_never_lists_source_or_checks_completed_files_then_completed_run_rescans() {
     let workspace = TempDir::new().unwrap();
     let state = workspace.path().join("state");

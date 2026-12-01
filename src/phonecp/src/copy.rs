@@ -1,5 +1,6 @@
 use std::{
     collections::HashSet,
+    fmt,
     io::IsTerminal,
     ops::ControlFlow,
     path::{Path, PathBuf},
@@ -10,7 +11,7 @@ use std::{
     time::{Duration, Instant, UNIX_EPOCH},
 };
 
-use anyhow::{Context, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use clap::{Args, ValueEnum};
 use dialoguer::Select;
 use indicatif::{HumanBytes, MultiProgress, ProgressBar, ProgressState, ProgressStyle};
@@ -22,10 +23,21 @@ use tokio::{
 use wft::{Overwrite, Stat};
 
 use crate::{
-    endpoint::{Connection, Endpoint, join, resolve_local, validate_name},
+    endpoint::{Connection, Endpoint, SourceMissing, join, resolve_local, validate_name},
     picker::{Picker, Role},
     session::{DirectoryEntry, FileEntry, FileState, Session},
 };
+
+#[derive(Debug)]
+struct DestinationExists;
+
+impl fmt::Display for DestinationExists {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Destination appeared after the session started")
+    }
+}
+
+impl std::error::Error for DestinationExists {}
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ValueEnum)]
 #[serde(rename_all = "snake_case")]
@@ -63,12 +75,12 @@ pub struct CopyArgs {
 }
 
 impl CopyArgs {
-    pub async fn run(self) -> anyhow::Result<()> {
+    pub async fn run(self, verbose: bool) -> Result<()> {
         let interactive = !self.non_interactive
             && std::io::stdin().is_terminal()
             && std::io::stderr().is_terminal();
         let picker = (interactive && (self.source.is_none() || self.destination.is_none()))
-            .then(Picker::start);
+            .then(|| Picker::start(verbose));
         let source = endpoint(
             self.source,
             self.source_storage,
@@ -96,7 +108,8 @@ impl CopyArgs {
             !source.contains(&state_endpoint) && !destination.contains(&state_endpoint),
             "The session directory must be outside the source and destination"
         );
-        let mut session = Session::open(&state_dir, &source, &destination, &self.session_name)?;
+        let mut session = Session::open(&state_dir, &source, &destination, &self.session_name)
+            .with_context(|| format!("Cannot open session in {}", state_dir.display()))?;
         if session.ready() && !session.complete() {
             let (total, done, skipped) = session.totals();
             eprintln!(
@@ -121,26 +134,22 @@ impl CopyArgs {
             result = execute(&mut session, &source, &destination, &mut policy, interactive, &progress) => result,
             signal = tokio::signal::ctrl_c() => {
                 signal.context("Failed to listen for Ctrl-C")?;
-                Err(anyhow::anyhow!("Interrupted. Run the same command to resume; completed files are retained."))
+                bail!("Interrupted");
             }
         };
+        for bar in [&progress.file, &progress.chunk, &progress.files] {
+            bar.finish_and_clear();
+        }
         match result {
             Ok(()) => {
                 let (total, done, skipped) = session.totals();
-                progress.file.finish_and_clear();
-                progress.chunk.finish_and_clear();
-                progress.files.finish_and_clear();
                 eprintln!("Copy complete: {done}/{total} files processed ({skipped} skipped).");
                 Ok(())
             }
-            Err(error) => {
-                progress.file.abandon_with_message("Interrupted");
-                progress.chunk.abandon();
-                progress
-                    .files
-                    .abandon_with_message("Run the same command to resume");
-                Err(error)
-            }
+            Err(error) => Err(error.context(format!(
+                "Copy stopped; rerun the same command to resume (session in {})",
+                state_dir.display()
+            ))),
         }
     }
 }
@@ -151,7 +160,7 @@ async fn endpoint(
     role: Role,
     picker: Option<&Picker>,
     source: Option<&Endpoint>,
-) -> anyhow::Result<Endpoint> {
+) -> Result<Endpoint> {
     match (value, picker) {
         (Some(value), _) => Endpoint::parse(&value, storage),
         (None, Some(picker)) => picker.pick_endpoint(role, storage, source).await,
@@ -162,11 +171,13 @@ async fn endpoint(
     }
 }
 
-fn default_state_dir() -> anyhow::Result<PathBuf> {
+fn default_state_dir() -> Result<PathBuf> {
     let base = match std::env::var_os("XDG_STATE_HOME").filter(|p| !p.is_empty()) {
         Some(path) => PathBuf::from(path),
-        None => PathBuf::from(std::env::var_os("HOME").context("Set --state-dir or HOME")?)
-            .join(".local/state"),
+        None => PathBuf::from(
+            std::env::var_os("HOME").ok_or_else(|| anyhow!("Set --state-dir or HOME"))?,
+        )
+        .join(".local/state"),
     };
     Ok(base.join("phonecp"))
 }
@@ -238,10 +249,11 @@ impl Throughput {
         (seconds >= 0.5).then(|| self.bytes.load(Ordering::Relaxed) as f64 / seconds)
     }
 
-    fn style(self: &Arc<Self>, template: &str) -> anyhow::Result<ProgressStyle> {
+    fn style(self: &Arc<Self>, template: &str) -> Result<ProgressStyle> {
         let speed = self.clone();
         let eta = self.clone();
-        Ok(ProgressStyle::with_template(template)?
+        Ok(ProgressStyle::with_template(template)
+            .context("Invalid progress template")?
             .with_key(
                 "speed",
                 move |_: &ProgressState, w: &mut dyn std::fmt::Write| match speed.rate() {
@@ -286,7 +298,7 @@ fn format_eta(duration: Duration) -> String {
 }
 
 impl Progress {
-    fn new() -> anyhow::Result<Self> {
+    fn new() -> Result<Self> {
         let multi = MultiProgress::new();
         let throughput = Arc::new(Throughput::default());
         let chunk_throughput = Arc::new(Throughput::default());
@@ -301,9 +313,10 @@ impl Progress {
                 .style("[{bar:32.cyan/blue}] Chunk: {total_bytes} {speed} ETA {remaining}")?,
         );
         let file = multi.add(ProgressBar::new(0));
-        file.set_style(ProgressStyle::with_template(
-            "[{bar:32.cyan/blue}] File:  {total_bytes} {msg}",
-        )?);
+        file.set_style(
+            ProgressStyle::with_template("[{bar:32.cyan/blue}] File:  {total_bytes} {msg}")
+                .context("Invalid progress template")?,
+        );
         files.enable_steady_tick(Duration::from_millis(100));
         chunk.enable_steady_tick(Duration::from_millis(100));
         file.enable_steady_tick(Duration::from_millis(100));
@@ -349,8 +362,11 @@ impl Progress {
 async fn snapshot(
     source: &Connection,
     progress: &Progress,
-) -> anyhow::Result<(Vec<DirectoryEntry>, Vec<FileEntry>)> {
-    progress.multi.println("Scanning source")?;
+) -> Result<(Vec<DirectoryEntry>, Vec<FileEntry>)> {
+    progress
+        .multi
+        .println("Scanning source")
+        .context("Cannot display progress")?;
     let mut directories = vec![DirectoryEntry {
         path: String::new(),
         done: false,
@@ -360,7 +376,7 @@ async fn snapshot(
         Endpoint::Phone { directory, .. } if directory.is_empty() => Some(Stat::Directory),
         _ => source.stat("").await?,
     }
-    .context("Source does not exist")?;
+    .ok_or_else(|| anyhow!("Source does not exist: {}", source.endpoint))?;
     let mut pending = Vec::new();
     if root == Stat::Directory {
         pending.push(String::new());
@@ -369,20 +385,24 @@ async fn snapshot(
             Endpoint::Local(path) => (
                 path.file_name()
                     .and_then(|n| n.to_str())
-                    .context("Non-UTF-8 source name")?
+                    .ok_or_else(|| anyhow!("Non-UTF-8 source name"))?
                     .to_owned(),
                 u64::try_from(
-                    std::fs::metadata(path)?
-                        .modified()?
-                        .duration_since(UNIX_EPOCH)?
+                    std::fs::metadata(path)
+                        .context("Cannot inspect source")?
+                        .modified()
+                        .context("Cannot read source modification time")?
+                        .duration_since(UNIX_EPOCH)
+                        .context("Source modification time is before the Unix epoch")?
                         .as_millis(),
-                )?,
+                )
+                .context("Source modification time is out of range")?,
             ),
             Endpoint::Phone { directory, .. } => (
                 directory
                     .rsplit('/')
                     .next()
-                    .context("Missing file name")?
+                    .ok_or_else(|| anyhow!("Missing file name"))?
                     .to_owned(),
                 0,
             ),
@@ -401,11 +421,12 @@ async fn snapshot(
         });
     }
     while let Some(directory) = pending.pop() {
-        for item in source
-            .list(&directory)
-            .await
-            .with_context(|| format!("Cannot scan source directory {directory:?}"))?
-        {
+        for item in source.list(&directory).await.with_context(|| {
+            format!(
+                "Cannot scan source directory {} ({directory:?})",
+                source.endpoint
+            )
+        })? {
             let path = join(&directory, &item.name);
             if item.directory {
                 directories.push(DirectoryEntry {
@@ -433,14 +454,14 @@ async fn find_collisions(
     destination: &Connection,
     directories: &[DirectoryEntry],
     files: &[FileEntry],
-) -> anyhow::Result<Vec<usize>> {
+) -> Result<Vec<usize>> {
     let root = match &destination.endpoint {
         Endpoint::Phone { directory, .. } if directory.is_empty() => Some(Stat::Directory),
         _ => destination.stat("").await?,
     };
     match root {
         None => return Ok(Vec::new()),
-        Some(Stat::File { .. }) => bail!("Destination is a file"),
+        Some(Stat::File { .. }) => bail!("Destination is a file: {}", destination.endpoint),
         Some(Stat::Directory) => {}
     }
     let mut existing_directories = HashSet::from([String::new()]);
@@ -449,11 +470,12 @@ async fn find_collisions(
         if !existing_directories.contains(&directory.path) {
             continue;
         }
-        for (name, is_directory) in destination
-            .names(&directory.path)
-            .await
-            .with_context(|| format!("Cannot list destination directory {:?}", directory.path))?
-        {
+        for (name, is_directory) in destination.names(&directory.path).await.with_context(|| {
+            format!(
+                "Cannot list destination directory {} ({:?})",
+                destination.endpoint, directory.path
+            )
+        })? {
             let path = join(&directory.path, &name);
             if is_directory {
                 existing_directories.insert(path);
@@ -482,7 +504,7 @@ fn resolve_collisions(
     collisions: &[usize],
     policy: &mut Conflict,
     progress: &Progress,
-) -> anyhow::Result<()> {
+) -> Result<()> {
     if collisions.is_empty() {
         return Ok(());
     }
@@ -507,7 +529,7 @@ fn resolve_collisions(
     Ok(())
 }
 
-fn ask_collisions(files: &[FileEntry], collisions: &[usize]) -> anyhow::Result<Conflict> {
+fn ask_collisions(files: &[FileEntry], collisions: &[usize]) -> Result<Conflict> {
     loop {
         let choice = Select::new()
             .with_prompt(format!(
@@ -522,7 +544,8 @@ fn ask_collisions(files: &[FileEntry], collisions: &[usize]) -> anyhow::Result<C
                 "Cancel",
             ])
             .default(0)
-            .interact()?;
+            .interact()
+            .context("Cannot read conflict choice")?;
         match choice {
             0 => return Ok(Conflict::Skip),
             1 => return Ok(Conflict::Replace),
@@ -544,15 +567,21 @@ async fn execute(
     policy: &mut Conflict,
     interactive: bool,
     progress: &Progress,
-) -> anyhow::Result<()> {
-    let source = source.connect().await.context("Cannot connect to source")?;
+) -> Result<()> {
+    let source = source
+        .connect()
+        .await
+        .with_context(|| format!("Cannot connect to source {source}"))?;
     let destination = destination
         .connect()
         .await
-        .context("Cannot connect to destination")?;
+        .with_context(|| format!("Cannot connect to destination {destination}"))?;
     if !session.ready() || session.complete() {
         let (directories, mut files) = snapshot(&source, progress).await?;
-        progress.multi.println("Comparing with destination")?;
+        progress
+            .multi
+            .println("Comparing with destination")
+            .context("Cannot display progress")?;
         let collisions = find_collisions(&destination, &directories, &files).await?;
         resolve_collisions(&mut files, &collisions, policy, progress)?;
         session.save_snapshot(directories, files, *policy)?;
@@ -564,10 +593,12 @@ async fn execute(
         if directory.done {
             continue;
         }
-        destination
-            .mkdir(&directory.path)
-            .await
-            .with_context(|| format!("Cannot create directory {:?}", directory.path))?;
+        destination.mkdir(&directory.path).await.with_context(|| {
+            format!(
+                "Cannot create directory {} ({:?})",
+                destination.endpoint, directory.path
+            )
+        })?;
         session.mark_directory(index)?;
     }
     while session.remaining().0 > 0 {
@@ -609,7 +640,7 @@ async fn copy_chunk(
     chunk: &[(usize, FileEntry)],
     policy: Conflict,
     progress: &Progress,
-) -> anyhow::Result<()> {
+) -> Result<()> {
     let bytes = chunk.iter().map(|(_, entry)| entry.size).sum();
     progress.chunk.reset();
     progress.chunk.set_length(bytes);
@@ -635,22 +666,24 @@ async fn copy_chunk(
 }
 
 /// Lets an interactive user free destination space before planning the next chunk.
-fn recheck_space(interactive: bool, progress: &Progress, message: &str) -> anyhow::Result<()> {
+fn recheck_space(interactive: bool, progress: &Progress, message: &str) -> Result<()> {
     if !interactive {
-        bail!("{message}; free destination space and run the same command to continue");
+        bail!("{message}; free destination space before continuing");
     }
-    let choice = progress.suspend(|| {
-        tokio::task::block_in_place(|| {
-            Select::new()
-                .with_prompt(message)
-                .items(["Recheck free space and continue", "Stop"])
-                .default(0)
-                .interact()
+    let choice = progress
+        .suspend(|| {
+            tokio::task::block_in_place(|| {
+                Select::new()
+                    .with_prompt(message)
+                    .items(["Recheck free space and continue", "Stop"])
+                    .default(0)
+                    .interact()
+            })
         })
-    })?;
+        .context("Cannot read free-space choice")?;
     ensure!(
         choice == 0,
-        "Stopped; free destination space and run the same command to continue"
+        "Stopped; free destination space before continuing"
     );
     Ok(())
 }
@@ -666,7 +699,7 @@ async fn transfer(
     entry: &FileEntry,
     policy: Conflict,
     progress: &Progress,
-) -> anyhow::Result<()> {
+) -> Result<()> {
     // A started file belongs to this session, including an upload cut off by a process exit.
     let mut replace = entry.replace || entry.state == FileState::Started;
     loop {
@@ -681,25 +714,37 @@ async fn transfer(
         )
         .await
         {
-            Ok(()) => return session.mark_file(index, FileState::Done),
-            Err(error) if source_missing(&error) => {
+            Ok(()) => {
+                return session
+                    .mark_file(index, FileState::Done)
+                    .with_context(|| format!("Cannot save progress for {:?}", entry.path));
+            }
+            Err(error) if error.downcast_ref::<SourceMissing>().is_some() => {
                 progress.suspend(|| {
                     eprintln!(
                         "Warning: source disappeared since the session started; skipping {:?}",
                         entry.path
                     );
                 });
-                return session.mark_file(index, FileState::Skipped);
+                return session
+                    .mark_file(index, FileState::Skipped)
+                    .with_context(|| format!("Cannot save progress for {:?}", entry.path));
             }
-            Err(error) if !replace && already_exists(&error) => {
-                session.mark_file(index, FileState::Pending)?;
+            Err(error) if !replace && error.downcast_ref::<DestinationExists>().is_some() => {
+                session
+                    .mark_file(index, FileState::Pending)
+                    .with_context(|| format!("Cannot save progress for {:?}", entry.path))?;
                 match policy {
-                    Conflict::Skip => return session.mark_file(index, FileState::Skipped),
+                    Conflict::Skip => {
+                        return session
+                            .mark_file(index, FileState::Skipped)
+                            .with_context(|| format!("Cannot save progress for {:?}", entry.path));
+                    }
                     Conflict::Replace => replace = true,
                     Conflict::Ask | Conflict::Fail => {
                         return Err(error.context(
                             "Destination appeared after the session started; \
-                             rerun with --on-conflict skip or replace",
+                             choose --on-conflict skip or replace",
                         ));
                     }
                 }
@@ -717,13 +762,12 @@ async fn copy_file(
     entry: &FileEntry,
     replace: bool,
     progress: &Progress,
-) -> anyhow::Result<()> {
+) -> Result<()> {
     // Persist before touching the destination, so an interrupted upload is safe to retry.
-    let reader = source
-        .reader(&entry.source_path, entry.size)
-        .await
-        .map_err(SourceError)?;
-    session.mark_file(index, FileState::Started)?;
+    let reader = source.reader(&entry.source_path, entry.size).await?;
+    session
+        .mark_file(index, FileState::Started)
+        .with_context(|| format!("Cannot save progress for {:?}", entry.path))?;
     progress.file.reset();
     progress.file.set_length(entry.size);
     progress.file.set_message(entry.path.clone());
@@ -739,7 +783,7 @@ async fn copy_file(
         let reported = AtomicU64::new(0);
         let size = entry.size;
         phone
-            .upload(
+            .upload_replayable(
                 destination.remote_path(&entry.path),
                 reader.take(size.saturating_add(1)),
                 size,
@@ -761,8 +805,22 @@ async fn copy_file(
                         ControlFlow::Continue(())
                     }
                 },
+                || async {
+                    source
+                        .reader(&entry.source_path, size)
+                        .await
+                        .map(|reader| reader.take(size.saturating_add(1)))
+                        .map_err(|error| wft::Error::UploadSource(error.into()))
+                },
             )
-            .await?;
+            .await
+            .map_err(|error| {
+                if matches!(&error, wft::Error::AlreadyExists(_)) {
+                    anyhow::Error::new(error).context(DestinationExists)
+                } else {
+                    anyhow::Error::new(error).context("Cannot upload to the destination")
+                }
+            })?;
         Ok(())
     } else {
         write_local(
@@ -778,44 +836,6 @@ async fn copy_file(
     }
 }
 
-#[derive(Debug)]
-struct SourceError(anyhow::Error);
-
-impl std::fmt::Display for SourceError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
-impl std::error::Error for SourceError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(self.0.as_ref())
-    }
-}
-
-fn source_missing(error: &anyhow::Error) -> bool {
-    let Some(SourceError(error)) = error.downcast_ref() else {
-        return false;
-    };
-    error.downcast_ref::<wft::Error>().is_some_and(|e| {
-        matches!(
-            e,
-            wft::Error::NotFound(_) | wft::Error::HttpStatus { status: 404, .. }
-        )
-    }) || error
-        .downcast_ref::<std::io::Error>()
-        .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-}
-
-fn already_exists(error: &anyhow::Error) -> bool {
-    error
-        .downcast_ref::<wft::Error>()
-        .is_some_and(|e| matches!(e, wft::Error::AlreadyExists(_)))
-        || error
-            .downcast_ref::<std::io::Error>()
-            .is_some_and(|e| e.kind() == std::io::ErrorKind::AlreadyExists)
-}
-
 async fn write_local(
     path: PathBuf,
     mut reader: crate::endpoint::Reader,
@@ -824,22 +844,34 @@ async fn write_local(
     progress: &Progress,
     total_base: u64,
     chunk_base: u64,
-) -> anyhow::Result<()> {
-    let parent = path.parent().context("Missing destination parent")?;
+) -> Result<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| anyhow!("Missing destination parent"))?;
     let temporary = tempfile::Builder::new()
         .prefix(".phonecp-")
-        .tempfile_in(parent)?;
-    let mut file = tokio::fs::File::from_std(temporary.reopen()?);
+        .tempfile_in(parent)
+        .context("Cannot create temporary destination file")?;
+    let mut file = tokio::fs::File::from_std(
+        temporary
+            .reopen()
+            .context("Cannot open temporary destination file")?,
+    );
     let mut buffer = vec![0; 128 * 1024];
     let mut copied = 0u64;
     loop {
-        let read = reader.read(&mut buffer).await?;
+        let read = reader
+            .read(&mut buffer)
+            .await
+            .context("Cannot read source file")?;
         if read == 0 {
             break;
         }
         copied += read as u64;
         ensure!(copied <= entry.size, "Source grew since snapshot");
-        file.write_all(&buffer[..read]).await?;
+        file.write_all(&buffer[..read])
+            .await
+            .context("Cannot write temporary destination file")?;
         progress.throughput.add(read as u64);
         progress.chunk_throughput.add(read as u64);
         progress.file.set_position(copied);
@@ -847,30 +879,106 @@ async fn write_local(
         progress.chunk.set_position(chunk_base + copied);
     }
     ensure!(copied == entry.size, "Source was truncated since snapshot");
-    file.flush().await?;
+    file.flush()
+        .await
+        .context("Cannot flush temporary destination file")?;
     if entry.modified != 0 {
         let modified = UNIX_EPOCH
             .checked_add(Duration::from_millis(entry.modified))
-            .context("Source timestamp is out of range")?;
+            .ok_or_else(|| anyhow!("Source timestamp is out of range"))?;
         file.set_times(FileTimes::new().set_modified(modified))
-            .await?;
+            .await
+            .context("Cannot set destination modification time")?;
     }
-    file.sync_all().await?;
+    file.sync_all()
+        .await
+        .context("Cannot sync temporary destination file")?;
     drop(file);
     if replace {
-        temporary.persist(&path).map_err(|error| error.error)?;
+        temporary
+            .persist(&path)
+            .map_err(|error| error.error)
+            .with_context(|| format!("Cannot replace destination {}", path.display()))?;
     } else {
         temporary
             .persist_noclobber(&path)
-            .map_err(|error| error.error)?;
+            .map_err(|error| {
+                let error = error.error;
+                if error.kind() == std::io::ErrorKind::AlreadyExists {
+                    anyhow::Error::new(error).context(DestinationExists)
+                } else {
+                    anyhow::Error::new(error)
+                }
+            })
+            .with_context(|| format!("Cannot create destination {}", path.display()))?;
     }
-    std::fs::File::open(Path::new(parent))?.sync_all()?;
+    std::fs::File::open(Path::new(parent))
+        .and_then(|file| file.sync_all())
+        .with_context(|| format!("Cannot sync destination directory {}", parent.display()))?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normal_diagnostics_hide_raw_http_details_but_verbose_preserves_them() {
+        let error = anyhow::Error::new(wft::Error::HttpStatus {
+            url: "http://127.0.0.1/api/internal".to_owned(),
+            status: 503,
+            body: "raw server response".to_owned(),
+        })
+        .context("Cannot upload destination \"file\"");
+        let normal = crate::format_error(&error, false);
+        assert!(normal.contains("the phone returned HTTP 503"), "{normal}");
+        assert!(!normal.contains("http://"), "{normal}");
+        assert!(!normal.contains("raw server response"), "{normal}");
+        let verbose = crate::format_error(&error, true);
+        assert!(
+            verbose.contains("http://127.0.0.1/api/internal"),
+            "{verbose}"
+        );
+        assert!(verbose.contains("raw server response"), "{verbose}");
+    }
+
+    #[tokio::test]
+    async fn a_reopen_report_retains_its_causes_without_changing_transfer_policy() {
+        let server = wft_mock::Server::start();
+        let phone = wft::Wft::new(server.address).await.unwrap();
+        server.fail_uploads(1, false);
+        let error = phone
+            .upload_replayable(
+                "file",
+                std::io::Cursor::new(vec![1; 32768]),
+                32768,
+                Overwrite::Fail,
+                |_| ControlFlow::Continue(()),
+                || async {
+                    let source_error = anyhow::Error::new(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "original reopen cause",
+                    ))
+                    .context("original source context");
+                    Err(wft::Error::UploadSource(source_error.into()))
+                },
+            )
+            .await
+            .unwrap_err();
+        let error = anyhow::Error::new(error);
+        assert!(error.downcast_ref::<SourceMissing>().is_none());
+        assert!(error.downcast_ref::<DestinationExists>().is_none());
+        assert!(matches!(
+            error.downcast_ref::<wft::Error>(),
+            Some(wft::Error::UploadRecovery { .. })
+        ));
+        let normal = format!("{error:#}");
+        assert!(normal.contains("upload recovery also failed"), "{normal}");
+        assert!(!normal.contains("http://"), "{normal}");
+        let verbose = format!("{error:?}");
+        assert!(verbose.contains("original reopen cause"), "{verbose}");
+        assert!(verbose.contains("original source context"), "{verbose}");
+    }
 
     #[test]
     fn eta_uses_hours_minutes_and_seconds_without_zero_hours_or_minutes() {
@@ -921,7 +1029,7 @@ mod tests {
             throughput.timing.lock().unwrap().started =
                 Some(Instant::now() - Duration::from_secs(2));
         }
-        let result: Result<(), &str> = progress.suspend(|| {
+        let result: std::result::Result<(), &str> = progress.suspend(|| {
             for throughput in [&progress.throughput, &progress.chunk_throughput] {
                 let timing = throughput.timing.lock().unwrap();
                 assert!(timing.started.is_none());
